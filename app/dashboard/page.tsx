@@ -1,0 +1,330 @@
+"use client"
+
+import { useState, useEffect, useCallback } from "react"
+import { createClient } from "@/lib/supabase/client"
+import { questions } from "@/lib/questions"
+import { Button } from "@/components/ui/button"
+import { EasterEggModal } from "@/components/easter-egg-modal"
+import { toast } from "sonner"
+import {
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  CheckCircle2,
+  Circle,
+} from "lucide-react"
+
+export default function DashboardPage() {
+  const [currentQuestion, setCurrentQuestion] = useState(0)
+  const [answers, setAnswers] = useState<Record<number, string>>({})
+  const [timeLeft, setTimeLeft] = useState(30 * 60) // 30 minutes
+  const [submitted, setSubmitted] = useState(false)
+  const [userId, setUserId] = useState<string | null>(null)
+  const [ctrlFEggOpen, setCtrlFEggOpen] = useState(false)
+  const [ctrlFTriggered, setCtrlFTriggered] = useState(false)
+
+  // Load user and existing answers
+  useEffect(() => {
+    const loadData = async () => {
+      const supabase = createClient()
+      const {
+        data: { user },
+      } = await supabase.auth.getUser()
+      if (user) {
+        setUserId(user.id)
+        // Load existing answers
+        const { data: existingAnswers } = await supabase
+          .from("answers")
+          .select("question_id, selected_option")
+          .eq("team_id", user.id)
+        if (existingAnswers && existingAnswers.length > 0) {
+          const loaded: Record<number, string> = {}
+          existingAnswers.forEach((a) => {
+            loaded[a.question_id] = a.selected_option
+          })
+          setAnswers(loaded)
+          if (existingAnswers.length === 30) {
+            setSubmitted(true)
+          }
+        }
+      }
+    }
+    loadData()
+  }, [])
+
+  // Timer countdown
+  useEffect(() => {
+    if (submitted || timeLeft <= 0) return
+    const interval = setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval)
+          return 0
+        }
+        return prev - 1
+      })
+    }, 1000)
+    return () => clearInterval(interval)
+  }, [submitted, timeLeft])
+
+  // Auto-submit when time runs out
+  useEffect(() => {
+    if (timeLeft === 0 && !submitted) {
+      handleSubmitAll()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeLeft])
+
+  // Ctrl+F easter egg
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "f") {
+        e.preventDefault()
+        if (!ctrlFTriggered) {
+          setCtrlFTriggered(true)
+          setCtrlFEggOpen(true)
+        }
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [ctrlFTriggered])
+
+  const selectAnswer = (questionId: number, value: string) => {
+    if (submitted) return
+    setAnswers((prev) => ({ ...prev, [questionId]: value }))
+  }
+
+  const handleSubmitAll = useCallback(async () => {
+    if (!userId || submitted) return
+    setSubmitted(true)
+    const supabase = createClient()
+
+    let correctCount = 0
+    for (const q of questions) {
+      const selected = answers[q.id]
+      if (selected) {
+        const isCorrect = selected === q.correctAnswer
+        if (isCorrect) correctCount++
+        await supabase.from("answers").upsert(
+          {
+            team_id: userId,
+            question_id: q.id,
+            selected_option: selected,
+            is_correct: isCorrect,
+          },
+          { onConflict: "team_id,question_id" }
+        )
+      }
+    }
+
+    // Update score
+    const { data: team } = await supabase
+      .from("teams")
+      .select("score")
+      .eq("id", userId)
+      .single()
+
+    // Only count MCQ points (easter egg points are stored separately)
+    const { data: easterEggPoints } = await supabase
+      .from("easter_eggs")
+      .select("points_awarded")
+      .eq("team_id", userId)
+
+    const bonusPoints = easterEggPoints?.reduce(
+      (sum, e) => sum + e.points_awarded,
+      0
+    ) || 0
+
+    await supabase
+      .from("teams")
+      .update({ score: correctCount + bonusPoints })
+      .eq("id", userId)
+
+    toast.success(
+      `Answers submitted! You got ${correctCount} out of ${questions.length} correct.`
+    )
+  }, [userId, submitted, answers])
+
+  const q = questions[currentQuestion]
+  const minutes = Math.floor(timeLeft / 60)
+  const seconds = timeLeft % 60
+  const answeredCount = Object.keys(answers).length
+
+  const isTimeWarning = timeLeft < 5 * 60
+
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-8">
+      {/* Header */}
+      <div className="mb-8 text-center">
+        <h1 className="text-3xl font-bold tracking-tight text-foreground md:text-4xl text-balance">
+          CODE CHEF &ndash; Round 1
+        </h1>
+        <p className="mt-2 text-muted-foreground">
+          Dive deep and discover hidden treasures.
+        </p>
+        <p className="mt-1 text-xs text-muted-foreground/60 italic">
+          Good programmers know how to quickly find what they are looking for.
+        </p>
+      </div>
+
+      {/* Timer & Progress */}
+      <div className="mb-6 flex flex-col items-center justify-between gap-4 sm:flex-row">
+        <div
+          className={`flex items-center gap-2 rounded-xl px-5 py-2.5 font-mono text-lg ${
+            isTimeWarning
+              ? "bg-red-500/10 text-red-400 ring-1 ring-red-500/30"
+              : "glass text-foreground"
+          }`}
+        >
+          <Clock className="h-5 w-5" />
+          {String(minutes).padStart(2, "0")}:{String(seconds).padStart(2, "0")}
+        </div>
+
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <CheckCircle2 className="h-4 w-4 text-primary" />
+          {answeredCount} / {questions.length} answered
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-6 lg:flex-row">
+        {/* Question navigation sidebar */}
+        <div className="flex-shrink-0 lg:w-64">
+          <div className="glass rounded-xl p-4">
+            <h3 className="mb-3 text-sm font-semibold text-foreground/70 uppercase tracking-wide">
+              Questions
+            </h3>
+            <div className="grid grid-cols-6 gap-2 lg:grid-cols-5">
+              {questions.map((question, index) => {
+                const isAnswered = !!answers[question.id]
+                const isCurrent = index === currentQuestion
+                return (
+                  <button
+                    key={question.id}
+                    onClick={() => setCurrentQuestion(index)}
+                    className={`flex h-10 w-10 items-center justify-center rounded-lg text-sm font-medium transition-all ${
+                      isCurrent
+                        ? "bg-primary text-primary-foreground ring-2 ring-primary/50"
+                        : isAnswered
+                          ? "bg-primary/15 text-primary"
+                          : "bg-secondary/50 text-muted-foreground hover:bg-secondary"
+                    }`}
+                    aria-label={`Question ${question.id}${isAnswered ? " (answered)" : ""}`}
+                  >
+                    {question.id}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Question card */}
+        <div className="flex-1">
+          <div className="glass rounded-xl p-6 md:p-8">
+            <div className="mb-6 flex items-center gap-3">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/15 text-sm font-bold text-primary">
+                {q.id}
+              </span>
+              <span className="text-sm text-muted-foreground">
+                Question {q.id} of {questions.length}
+              </span>
+            </div>
+
+            <h2 className="mb-4 text-lg font-semibold text-foreground">
+              {q.text}
+            </h2>
+
+            {q.code && (
+              <pre className="mb-6 overflow-x-auto rounded-lg bg-secondary/60 p-4 text-sm font-mono text-foreground leading-relaxed">
+                {q.code}
+              </pre>
+            )}
+
+            <div className="flex flex-col gap-3">
+              {q.options.map((option) => {
+                const isSelected = answers[q.id] === option.value
+                return (
+                  <button
+                    key={option.value}
+                    onClick={() => selectAnswer(q.id, option.value)}
+                    disabled={submitted}
+                    className={`flex items-center gap-3 rounded-xl border px-5 py-4 text-left transition-all ${
+                      isSelected
+                        ? "border-primary/50 bg-primary/10 text-primary"
+                        : "border-border/40 bg-secondary/20 text-foreground hover:border-primary/30 hover:bg-secondary/40"
+                    } ${submitted ? "cursor-not-allowed opacity-60" : ""}`}
+                  >
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full border border-current text-xs font-bold">
+                      {option.label}
+                    </span>
+                    <span className="text-sm">{option.value}</span>
+                    {isSelected && (
+                      <CheckCircle2 className="ml-auto h-5 w-5" />
+                    )}
+                    {!isSelected && <Circle className="ml-auto h-5 w-5 opacity-30" />}
+                  </button>
+                )
+              })}
+            </div>
+
+            {/* Navigation */}
+            <div className="mt-8 flex items-center justify-between">
+              <Button
+                variant="ghost"
+                onClick={() =>
+                  setCurrentQuestion(Math.max(0, currentQuestion - 1))
+                }
+                disabled={currentQuestion === 0}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <ChevronLeft className="mr-1 h-4 w-4" />
+                Previous
+              </Button>
+
+              {currentQuestion === questions.length - 1 ? (
+                <Button
+                  onClick={handleSubmitAll}
+                  disabled={submitted}
+                  className="bg-primary text-primary-foreground hover:bg-primary/90 font-semibold"
+                >
+                  {submitted ? "Submitted" : "Submit All Answers"}
+                </Button>
+              ) : (
+                <Button
+                  variant="ghost"
+                  onClick={() =>
+                    setCurrentQuestion(
+                      Math.min(questions.length - 1, currentQuestion + 1)
+                    )
+                  }
+                  className="text-muted-foreground hover:text-foreground"
+                >
+                  Next
+                  <ChevronRight className="ml-1 h-4 w-4" />
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Ctrl+F Easter Egg */}
+      <EasterEggModal
+        open={ctrlFEggOpen}
+        onOpenChange={setCtrlFEggOpen}
+        title="Hidden Question Found"
+        description="You discovered a secret challenge."
+        question="8, 16, 32, 64, ?"
+        options={[
+          { label: "A", value: "96" },
+          { label: "B", value: "128" },
+          { label: "C", value: "256" },
+          { label: "D", value: "512" },
+        ]}
+        correctAnswer="128"
+        eggName="ctrl_f_secret"
+      />
+    </div>
+  )
+}
