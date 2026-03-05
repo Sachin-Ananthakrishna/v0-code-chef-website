@@ -9,12 +9,12 @@ export default function AboutPage() {
           <Anchor className="h-10 w-10 text-primary" />
         </div>
         <h1 className="text-3xl font-bold tracking-tight text-foreground md:text-4xl text-balance">
-          {"Poseidon's Treasure"}
+          Code Chef
         </h1>
         <p className="mx-auto mt-4 max-w-xl text-muted-foreground leading-relaxed">
           CODE CHEF is a programming challenge where teams dive deep into
-          logical puzzles, algorithms, and hidden secrets to uncover
-          {"Poseidon's Treasure"}.
+          logical puzzles, algorithms, and hidden secrets to compete in the
+          ultimate coding showdown.
         </p>
       </div>
 
@@ -189,7 +189,7 @@ export default function AboutPage() {
 
       {/* Footer credits */}
       <div className="mt-12 text-center text-xs text-muted-foreground/50">
-        {"Built for Poseidon's Treasure Technical Event · SENTIA · Zerone, MITE"}
+        {"CODE CHEF · SENTIA · Zerone, MITE"}
       </div>
     </div>
   )

@@ -8,8 +8,8 @@ const _inter = Inter({ subsets: ["latin"] });
 const _geistMono = Geist_Mono({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "CODE CHEF - Poseidon's Treasure",
-  description: 'Dive deep into logical puzzles, algorithms, and hidden secrets to uncover Poseidon\'s Treasure.',
+  title: "CODE CHEF",
+  description: 'Dive deep into logical puzzles, algorithms, and hidden secrets to compete in Code Chef.',
 }
 
 export const viewport: Viewport = {

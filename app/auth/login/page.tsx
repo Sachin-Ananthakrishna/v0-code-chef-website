@@ -49,7 +49,7 @@ export default function LoginPage() {
             <Anchor className="h-8 w-8 text-primary" />
           </div>
           <h1 className="text-3xl font-bold tracking-tight text-foreground text-balance">
-            {"Poseidon's Treasure"}
+            Code Chef
           </h1>
           <p className="mt-2 text-muted-foreground">
             Enter the depths to begin your quest

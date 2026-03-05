@@ -11,7 +11,7 @@ export function BugFooter() {
     <>
       <footer className="relative z-10 mt-16 border-t border-border/20 py-6 text-center">
         <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground/40">
-          <span>{"Poseidon's Treasure"} &copy; {new Date().getFullYear()}</span>
+          <span>CODE CHEF &copy; {new Date().getFullYear()}</span>
           <button
             onClick={() => setBugEggOpen(true)}
             className="ml-2 opacity-30 transition-opacity hover:opacity-100 hover:text-red-400"
