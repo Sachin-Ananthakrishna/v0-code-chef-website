@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState, useRef, useCallback } from "react"
+import { usePathname } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
 import {
   Dialog,
@@ -13,6 +14,9 @@ import { Button } from "@/components/ui/button"
 import { AlertTriangle, Maximize } from "lucide-react"
 
 export function CompetitionGuard() {
+  const pathname = usePathname()
+  // Only enforce anti-cheat rules on actual competition pages, not on the rules/briefing page
+  const isCompetitionActive = pathname !== "/dashboard/rules"
   const [penaltyModalOpen, setPenaltyModalOpen] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [fullscreenAvailable, setFullscreenAvailable] = useState(false)
@@ -87,26 +91,28 @@ export function CompetitionGuard() {
     applyingPenalty.current = false
   }, [userId])
 
-  // Tab switch or browser minimize
+  // Tab switch or browser minimize — only penalise on active competition pages
   useEffect(() => {
+    if (!isCompetitionActive) return
     const onVisibilityChange = () => {
       if (document.hidden) applyPenalty()
     }
     document.addEventListener("visibilitychange", onVisibilityChange)
     return () => document.removeEventListener("visibilitychange", onVisibilityChange)
-  }, [applyPenalty])
+  }, [applyPenalty, isCompetitionActive])
 
-  // Application switch / window focus loss
+  // Application switch / window focus loss — only penalise on active competition pages
   useEffect(() => {
+    if (!isCompetitionActive) return
     const onBlur = () => applyPenalty()
     window.addEventListener("blur", onBlur)
     return () => window.removeEventListener("blur", onBlur)
-  }, [applyPenalty])
+  }, [applyPenalty, isCompetitionActive])
 
   return (
     <>
-      {/* Full-screen prompt — shown as a fixed bar until the user enters fullscreen */}
-      {fullscreenAvailable && !isFullscreen && (
+      {/* Full-screen prompt — only shown on competition pages (rules page has its own UI) */}
+      {isCompetitionActive && fullscreenAvailable && !isFullscreen && (
         <div className="fixed top-0 left-0 right-0 z-[200] flex items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-950/85 px-4 py-2.5 backdrop-blur-md">
           <div className="flex items-center gap-2 text-sm text-amber-300">
             <Maximize className="h-4 w-4 flex-shrink-0" />

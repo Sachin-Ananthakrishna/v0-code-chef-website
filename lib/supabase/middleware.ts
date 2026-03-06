@@ -42,14 +42,15 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(url)
   }
 
-  // If logged in and accessing auth pages, redirect to dashboard
+  // If logged in and accessing auth pages, redirect to rules page
+  // Use exact matches so /auth/sign-up-success is NOT caught here
+  const { pathname } = request.nextUrl
   if (
-    (request.nextUrl.pathname.startsWith('/auth/login') ||
-      request.nextUrl.pathname.startsWith('/auth/sign-up')) &&
+    (pathname === '/auth/login' || pathname === '/auth/sign-up') &&
     user
   ) {
     const url = request.nextUrl.clone()
-    url.pathname = '/dashboard'
+    url.pathname = '/dashboard/rules'
     return NextResponse.redirect(url)
   }
 
