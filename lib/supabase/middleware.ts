@@ -1,5 +1,7 @@
-import { createServerClient } from '@supabase/ssr'
+import { createServerClient, type CookieMethodsServer } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+
+type SetAllCookies = Parameters<NonNullable<CookieMethodsServer['setAll']>>[0]
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -14,14 +16,14 @@ export async function updateSession(request: NextRequest) {
         getAll() {
           return request.cookies.getAll()
         },
-        setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value }) =>
+        setAll(cookiesToSet: SetAllCookies) {
+          cookiesToSet.forEach(({ name, value }: { name: string; value: string }) =>
             request.cookies.set(name, value),
           )
           supabaseResponse = NextResponse.next({
             request,
           })
-          cookiesToSet.forEach(({ name, value, options }) =>
+          cookiesToSet.forEach(({ name, value, options }: { name: string; value: string; options?: object }) =>
             supabaseResponse.cookies.set(name, value, options),
           )
         },
@@ -50,7 +52,7 @@ export async function updateSession(request: NextRequest) {
     user
   ) {
     const url = request.nextUrl.clone()
-    url.pathname = '/dashboard/rules'
+    url.pathname = '/dashboard/intro'
     return NextResponse.redirect(url)
   }
 

@@ -15,8 +15,8 @@ import { AlertTriangle, Maximize } from "lucide-react"
 
 export function CompetitionGuard() {
   const pathname = usePathname()
-  // Only enforce anti-cheat rules on actual competition pages, not on the rules/briefing page
-  const isCompetitionActive = pathname !== "/dashboard/rules"
+  // Only enforce anti-cheat rules on actual competition pages, not on the intro video or rules page
+  const isCompetitionActive = pathname !== "/dashboard/rules" && pathname !== "/dashboard/intro"
   const [penaltyModalOpen, setPenaltyModalOpen] = useState(false)
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [fullscreenAvailable, setFullscreenAvailable] = useState(false)
