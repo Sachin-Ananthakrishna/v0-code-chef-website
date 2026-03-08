@@ -17,6 +17,9 @@ export function Navbar() {
   const pathname = usePathname()
   const router = useRouter()
 
+  // Hide navbar on intro and rules pages — they have their own full-screen UI
+  if (pathname === "/dashboard/intro" || pathname === "/dashboard/rules") return null
+
   const handleLogout = async () => {
     const supabase = createClient()
     await supabase.auth.signOut()

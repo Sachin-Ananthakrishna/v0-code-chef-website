@@ -75,7 +75,12 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply text-foreground;
+    background-image: url('/background.png');
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-attachment: fixed;
   }
 }
 
@@ -85,11 +90,11 @@
     transform: translateY(100vh) scale(0.4);
     opacity: 0;
   }
-  10% {
+  8% {
     opacity: 0.6;
   }
-  90% {
-    opacity: 0.3;
+  92% {
+    opacity: 0.5;
   }
   100% {
     transform: translateY(-10vh) scale(1);
@@ -158,13 +163,12 @@
   border: 1px solid rgba(56, 189, 248, 0.2);
 }
 
-/* Ocean gradient backgrounds */
+/* Ocean gradient backgrounds — kept as transparent overlay for tinting */
 .ocean-gradient {
-  background: linear-gradient(180deg, 
-    oklch(0.08 0.04 245) 0%, 
-    oklch(0.12 0.05 235) 30%, 
-    oklch(0.15 0.06 225) 60%,
-    oklch(0.10 0.04 245) 100%);
+  background: linear-gradient(180deg,
+    rgba(8, 20, 50, 0.55) 0%,
+    rgba(10, 25, 55, 0.45) 50%,
+    rgba(8, 20, 50, 0.55) 100%);
 }
 
 /* Scrollbar styling */

@@ -1,11 +1,16 @@
 "use client"
 
 import { useState } from "react"
+import { usePathname } from "next/navigation"
 import { Bug } from "lucide-react"
 import { EasterEggModal } from "@/components/easter-egg-modal"
 
 export function BugFooter() {
+  const pathname = usePathname()
   const [bugEggOpen, setBugEggOpen] = useState(false)
+
+  // Hide footer on intro and rules pages — those pages are full-screen standalone flows
+  if (pathname === "/dashboard/intro" || pathname === "/dashboard/rules") return null
 
   return (
     <>
