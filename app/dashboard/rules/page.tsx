@@ -1,7 +1,8 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, useCallback } from "react"
 import { useRouter } from "next/navigation"
+import { createClient } from "@/lib/supabase/client"
 import { Button } from "@/components/ui/button"
 import {
   Maximize,
@@ -14,6 +15,8 @@ import {
   Gavel,
   CheckCircle2,
   Monitor,
+  Loader2,
+  Clock,
 } from "lucide-react"
 
 const rules = [
@@ -65,6 +68,26 @@ export default function RulesPage() {
   const router = useRouter()
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [fullscreenSupported, setFullscreenSupported] = useState(true)
+  const [competitionStarted, setCompetitionStarted] = useState(false)
+  const [competitionChecked, setCompetitionChecked] = useState(false)
+
+  // Fetch and poll competition state
+  const fetchState = useCallback(async () => {
+    const supabase = createClient()
+    const { data } = await supabase
+      .from("competition_state")
+      .select("is_started")
+      .eq("id", 1)
+      .single()
+    setCompetitionStarted(data?.is_started ?? false)
+    setCompetitionChecked(true)
+  }, [])
+
+  useEffect(() => {
+    fetchState()
+    const interval = setInterval(fetchState, 3000)
+    return () => clearInterval(interval)
+  }, [fetchState])
 
   useEffect(() => {
     setFullscreenSupported(!!document.fullscreenEnabled)
@@ -85,7 +108,7 @@ export default function RulesPage() {
     router.push("/dashboard")
   }
 
-  const canStart = isFullscreen || !fullscreenSupported
+  const canStart = (isFullscreen || !fullscreenSupported) && competitionStarted
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-8 pb-24">
@@ -136,7 +159,17 @@ export default function RulesPage() {
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-4">
           {/* Fullscreen status indicator */}
           <div className="flex items-center gap-2 text-sm">
-            {isFullscreen ? (
+            {!competitionStarted && competitionChecked ? (
+              <>
+                <Clock className="h-4 w-4 text-orange-400 animate-pulse" />
+                <span className="text-orange-400 font-medium hidden sm:inline">
+                  Waiting for Game Master to start...
+                </span>
+                <span className="text-orange-400 font-medium sm:hidden">
+                  Waiting...
+                </span>
+              </>
+            ) : isFullscreen ? (
               <>
                 <CheckCircle2 className="h-4 w-4 text-green-400" />
                 <span className="text-green-400 font-medium">Full screen active</span>
@@ -172,10 +205,19 @@ export default function RulesPage() {
               onClick={handleStart}
               disabled={!canStart}
               className="gap-2 font-semibold bg-primary text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed"
-              title={!canStart ? "Enter full screen to start" : undefined}
             >
-              <ChefHat className="h-4 w-4" />
-              {canStart ? "Start Cooking" : "Go Full Screen to Start"}
+              {!competitionChecked ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ChefHat className="h-4 w-4" />
+              )}
+              {!competitionChecked
+                ? "Checking..."
+                : !competitionStarted
+                  ? "Waiting for Game Master..."
+                  : canStart
+                    ? "Start Cooking"
+                    : "Go Full Screen to Start"}
             </Button>
           </div>
         </div>
