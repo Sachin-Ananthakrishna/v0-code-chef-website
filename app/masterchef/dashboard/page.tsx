@@ -16,12 +16,14 @@ import {
   ChevronUp,
   ChevronDown,
   Loader2,
+  Code2,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
 import { toast } from "sonner"
+import { AdminCodingProblems } from "@/components/admin/CodingProblems"
 
 interface Team {
   id: string
@@ -31,7 +33,7 @@ interface Team {
   penalties: number | null
 }
 
-type Tab = "competition" | "leaderboard" | "messaging"
+type Tab = "competition" | "leaderboard" | "messaging" | "coding"
 
 export default function AdminDashboardPage() {
   const router = useRouter()
@@ -160,6 +162,7 @@ export default function AdminDashboardPage() {
     { id: "competition", label: "Competition", icon: <Play className="h-4 w-4" /> },
     { id: "leaderboard", label: "Leaderboard", icon: <Trophy className="h-4 w-4" /> },
     { id: "messaging", label: "Messaging", icon: <MessageSquare className="h-4 w-4" /> },
+    { id: "coding", label: "Coding Problems", icon: <Code2 className="h-4 w-4" /> },
   ]
 
   return (
@@ -426,6 +429,11 @@ export default function AdminDashboardPage() {
               </form>
             </div>
           </div>
+        )}
+
+        {/* ── CODING PROBLEMS TAB ─────────────────────────────────────────── */}
+        {activeTab === "coding" && (
+          <AdminCodingProblems />
         )}
       </main>
     </div>

@@ -11,6 +11,7 @@ interface Team {
   team_name: string
   college_name: string
   score: number
+  round2_score?: number
 }
 
 export default function LeaderboardPage() {
@@ -22,11 +23,42 @@ export default function LeaderboardPage() {
 
   const loadTeams = async () => {
     const supabase = createClient()
-    const { data } = await supabase
+    const { data: teamsData } = await supabase
       .from("teams")
       .select("id, team_name, college_name, score")
       .order("score", { ascending: false })
-    if (data) setTeams(data)
+
+    if (!teamsData) {
+      setLoading(false)
+      return
+    }
+
+    // Get Round 2 scores for each team
+    const teamsWithRound2 = await Promise.all(
+      teamsData.map(async (team) => {
+        const { data: submissions } = await supabase
+          .from("coding_submissions")
+          .select("score")
+          .eq("team_id", team.id)
+
+        const round2_score =
+          submissions?.reduce((sum, sub) => sum + (sub.score || 0), 0) || 0
+
+        return {
+          ...team,
+          round2_score,
+        }
+      })
+    )
+
+    // Sort by total score (Round 1 + Round 2)
+    const sorted = teamsWithRound2.sort((a, b) => {
+      const totalA = a.score + (a.round2_score || 0)
+      const totalB = b.score + (b.round2_score || 0)
+      return totalB - totalA
+    })
+
+    setTeams(sorted)
     setLoading(false)
   }
 
@@ -109,10 +141,11 @@ export default function LeaderboardPage() {
       <div className="glass rounded-xl overflow-hidden">
         {/* Header */}
         <div className="grid grid-cols-12 border-b border-border/30 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          <div className="col-span-2 text-center">Rank</div>
+          <div className="col-span-1 text-center">Rank</div>
           <div className="col-span-4">Team</div>
-          <div className="col-span-4">College</div>
-          <div className="col-span-2 text-center">Score</div>
+          <div className="col-span-2 text-center">R1</div>
+          <div className="col-span-2 text-center">R2</div>
+          <div className="col-span-3 text-center">Total</div>
         </div>
 
         {loading ? (
@@ -125,31 +158,42 @@ export default function LeaderboardPage() {
           </div>
         ) : (
           <div className="divide-y divide-border/20">
-            {filteredTeams.map((team, index) => (
-              <div
-                key={team.id}
-                className={`grid grid-cols-12 items-center px-4 py-4 transition-colors hover:bg-secondary/20 ${
-                  index < 3 ? "bg-primary/5" : ""
-                }`}
-              >
-                <div className="col-span-2 flex justify-center">
-                  {getRankDisplay(index + 1)}
+            {filteredTeams.map((team, index) => {
+              const totalScore = team.score + (team.round2_score || 0)
+              return (
+                <div
+                  key={team.id}
+                  className={`grid grid-cols-12 items-center px-4 py-4 transition-colors hover:bg-secondary/20 ${
+                    index < 3 ? "bg-primary/5" : ""
+                  }`}
+                >
+                  <div className="col-span-1 flex justify-center">
+                    {getRankDisplay(index + 1)}
+                  </div>
+                  <div className="col-span-4">
+                    <div>
+                      <p className="font-medium text-foreground">{team.team_name}</p>
+                      <p className="text-xs text-muted-foreground">{team.college_name}</p>
+                    </div>
+                  </div>
+                  <div className="col-span-2 text-center">
+                    <span className="inline-flex items-center rounded-full bg-blue-500/10 px-2 py-1 text-sm font-bold text-blue-400">
+                      {team.score}
+                    </span>
+                  </div>
+                  <div className="col-span-2 text-center">
+                    <span className="inline-flex items-center rounded-full bg-green-500/10 px-2 py-1 text-sm font-bold text-green-400">
+                      {team.round2_score || 0}
+                    </span>
+                  </div>
+                  <div className="col-span-3 text-center">
+                    <span className="inline-flex items-center rounded-full bg-primary/10 px-3 py-1 text-sm font-bold text-primary">
+                      {totalScore}
+                    </span>
+                  </div>
                 </div>
-                <div className="col-span-4">
-                  <p className="font-medium text-foreground">{team.team_name}</p>
-                </div>
-                <div className="col-span-4">
-                  <p className="text-sm text-muted-foreground">
-                    {team.college_name}
-                  </p>
-                </div>
-                <div className="col-span-2 text-center">
-                  <span className="inline-flex items-center rounded-full bg-primary/10 px-3 py-1 text-sm font-bold text-primary">
-                    {team.score}
-                  </span>
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </div>

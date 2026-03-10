@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 const navItems = [
-  { href: "/dashboard", label: "Questions" },
+  { href: "/dashboard", label: "Round 1" },
+  { href: "/dashboard/coding", label: "Round 2" },
   { href: "/dashboard/leaderboard", label: "Leaderboard" },
   { href: "/dashboard/about", label: "About" },
 ]
@@ -41,6 +42,8 @@ export function Navbar() {
             const isActive =
               item.href === "/dashboard"
                 ? pathname === "/dashboard"
+                : item.href === "/dashboard/coding"
+                ? pathname.startsWith("/dashboard/coding")
                 : pathname.startsWith(item.href)
             return (
               <Link
