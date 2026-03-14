@@ -2,23 +2,41 @@
 
 import { useEffect, useRef } from "react"
 import { useRouter } from "next/navigation"
+import { createClient } from "@/lib/supabase/client"
 
 export default function IntroPage() {
   const router = useRouter()
   const videoRef = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
-    const video = videoRef.current
-    if (!video) return
+    const checkAuthAndPlay = async () => {
+      try {
+        const supabase = createClient()
+        const { data, error } = await supabase.auth.getUser()
 
-    // Attempt autoplay — browsers may block it without user gesture;
-    // on failure we redirect immediately so the flow is never stuck.
-    const playPromise = video.play()
-    if (playPromise !== undefined) {
-      playPromise.catch(() => {
-        router.replace("/dashboard/rules")
-      })
+        if (error || !data?.user) {
+          router.replace("/auth/login")
+          return
+        }
+
+        const video = videoRef.current
+        if (!video) return
+
+        // Attempt autoplay — browsers may block it without user gesture;
+        // on failure we redirect immediately so the flow is never stuck.
+        const playPromise = video.play()
+        if (playPromise !== undefined) {
+          playPromise.catch(() => {
+            router.replace("/dashboard/rules")
+          })
+        }
+      } catch (err) {
+        console.error("[IntroPage] Auth check failed:", err)
+        router.replace("/auth/login")
+      }
     }
+
+    checkAuthAndPlay()
   }, [router])
 
   const handleEnded = () => {
@@ -35,6 +53,7 @@ export default function IntroPage() {
         alignItems: "center",
         justifyContent: "center",
         zIndex: 9999,
+        overflow: "hidden",
       }}
     >
       <video
@@ -48,11 +67,9 @@ export default function IntroPage() {
         disablePictureInPicture
         disableRemotePlayback
         style={{
-          maxWidth: "100vw",
-          maxHeight: "100vh",
-          width: "auto",
-          height: "auto",
-          objectFit: "contain",
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
           display: "block",
         }}
         // Prevent all user interactions with the video timeline

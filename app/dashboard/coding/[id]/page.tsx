@@ -14,7 +14,7 @@ interface Problem {
   title: string
   description: string
   difficulty: string
-  constraints?: string[]
+  constraints?: string | string[]
   input_format?: string
   output_format?: string
   sample_test_cases: Array<{ input: string; output: string }>
@@ -27,6 +27,7 @@ export default function ProblemSolverPage() {
 
   const [problem, setProblem] = useState<Problem | null>(null)
   const [loading, setLoading] = useState(true)
+  const [fetchError, setFetchError] = useState<string | null>(null)
   const [isRunning, setIsRunning] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [results, setResults] = useState<TestResult[] | undefined>()
@@ -44,11 +45,16 @@ export default function ProblemSolverPage() {
           const data = await response.json()
           setProblem(data)
           setMaxScore(data.max_score)
+          setFetchError(null)
         } else {
-          toast.error("Failed to load problem")
+          const errorData = await response.json()
+          const message = errorData.error || "Failed to load problem"
+          setFetchError(message)
+          toast.error(message)
         }
       } catch (error) {
         console.error("Failed to fetch problem:", error)
+        setFetchError("Failed to load problem")
         toast.error("Failed to load problem")
       } finally {
         setLoading(false)
@@ -144,6 +150,16 @@ export default function ProblemSolverPage() {
     return (
       <div className="mx-auto max-w-6xl px-4 py-8 flex items-center justify-center min-h-[60vh]">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    )
+  }
+
+  if (fetchError) {
+    return (
+      <div className="mx-auto max-w-6xl px-4 py-8">
+        <div className="glass rounded-xl p-8 text-center">
+          <p className="text-muted-foreground">{fetchError}</p>
+        </div>
       </div>
     )
   }

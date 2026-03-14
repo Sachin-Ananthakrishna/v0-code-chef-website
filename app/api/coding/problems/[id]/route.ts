@@ -1,10 +1,24 @@
 import { createClient } from "@/lib/supabase/server"
 import { NextRequest, NextResponse } from "next/server"
+import { ensureTeamCanAccessRound2 } from "@/lib/coding/round2"
 
 export async function GET(req: NextRequest, { params }: { params: { id: string } }) {
   try {
     const { id } = params
     const supabase = await createClient()
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    }
+
+    const access = await ensureTeamCanAccessRound2(supabase, user.id)
+    if (!access.allowed) {
+      return NextResponse.json({ error: access.reason ?? "Forbidden" }, { status: 403 })
+    }
 
     const { data, error } = await supabase
       .from("coding_problems")

@@ -10,14 +10,39 @@ export async function GET(req: NextRequest) {
   }
 
   const supabase = createAdminClient()
-  const { data, error } = await supabase
-    .from('teams')
-    .select('id, team_name, college_name, score, penalties')
-    .order('score', { ascending: false })
+  
+  try {
+    const { data, error } = await supabase
+      .from('leaderboard_combined')
+      .select('id, team_name, college_name, round1_score, round2_score, total_score, penalties')
+      .order('total_score', { ascending: false })
 
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+    if (error) {
+      console.error('Leaderboard view error:', error)
+      
+      // Fallback: try without penalties column
+      const { data: fallbackData, error: fallbackError } = await supabase
+        .from('leaderboard_combined')
+        .select('id, team_name, college_name, round1_score, round2_score, total_score')
+        .order('total_score', { ascending: false })
+      
+      if (fallbackError) {
+        return NextResponse.json({ error: fallbackError.message }, { status: 500 })
+      }
+      
+      // Add penalties as 0 if missing
+      const dataWithPenalties = (fallbackData ?? []).map(item => ({
+        ...item,
+        penalties: 0
+      }))
+      
+      return NextResponse.json(dataWithPenalties ?? [])
+    }
+
+    return NextResponse.json(data ?? [])
+  } catch (err) {
+    console.error('Leaderboard fetch exception:', err)
+    return NextResponse.json({ error: 'Failed to fetch leaderboard' }, { status: 500 })
   }
-
-  return NextResponse.json(data ?? [])
 }
+

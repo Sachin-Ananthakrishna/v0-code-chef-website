@@ -44,7 +44,7 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(url)
   }
 
-  // If logged in and accessing auth pages, redirect to rules page
+  // If logged in and accessing auth pages, redirect to intro page
   // Use exact matches so /auth/sign-up-success is NOT caught here
   const { pathname } = request.nextUrl
   if (

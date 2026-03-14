@@ -8,7 +8,7 @@ interface ProblemPanelProps {
   title: string
   description: string
   difficulty: string
-  constraints?: string[]
+  constraints?: string | string[]
   inputFormat?: string
   outputFormat?: string
   sampleInput?: string
@@ -48,19 +48,25 @@ export function ProblemPanel({
       </div>
 
       {/* Constraints */}
-      {constraints && constraints.length > 0 && (
+      {constraints && (
         <div className="mb-6">
           <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-2">
             Constraints
           </h3>
-          <ul className="space-y-1 text-sm text-foreground">
-            {constraints.map((constraint, idx) => (
-              <li key={idx} className="flex items-start gap-2">
-                <span className="text-primary mt-1">•</span>
-                <span>{constraint}</span>
-              </li>
-            ))}
-          </ul>
+          {typeof constraints === 'string' ? (
+            <p className="text-sm text-foreground whitespace-pre-wrap">
+              {constraints}
+            </p>
+          ) : (
+            <ul className="space-y-1 text-sm text-foreground">
+              {constraints.map((constraint, idx) => (
+                <li key={idx} className="flex items-start gap-2">
+                  <span className="text-primary mt-1">•</span>
+                  <span>{constraint}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 

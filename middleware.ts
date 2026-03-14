@@ -2,6 +2,8 @@ import { updateSession } from '@/lib/supabase/middleware'
 import { verifyAdminRequest } from '@/lib/admin/session'
 import { type NextRequest, NextResponse } from 'next/server'
 
+const PROTECTED_ROUTES = ['/dashboard', '/dashboard/intro', '/dashboard/rules', '/dashboard/coding', '/dashboard/leaderboard', '/dashboard/about']
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl
 
@@ -21,6 +23,7 @@ export async function middleware(request: NextRequest) {
   }
 
   // ── Supabase session refresh for team-facing routes ─────────
+  // This applies to /auth/*, /dashboard/*, and other team routes
   return await updateSession(request)
 }
 

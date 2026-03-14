@@ -10,7 +10,7 @@ interface Team {
   id: string
   team_name: string
   college_name: string
-  score: number
+  round1_score: number
   round2_score?: number
 }
 
@@ -23,42 +23,19 @@ export default function LeaderboardPage() {
 
   const loadTeams = async () => {
     const supabase = createClient()
-    const { data: teamsData } = await supabase
-      .from("teams")
-      .select("id, team_name, college_name, score")
-      .order("score", { ascending: false })
+    const { data } = await supabase
+      .from("leaderboard_combined")
+      .select(
+        "id, team_name, college_name, round1_score, round2_score, total_score"
+      )
+      .order("total_score", { ascending: false })
 
-    if (!teamsData) {
+    if (!data) {
       setLoading(false)
       return
     }
 
-    // Get Round 2 scores for each team
-    const teamsWithRound2 = await Promise.all(
-      teamsData.map(async (team) => {
-        const { data: submissions } = await supabase
-          .from("coding_submissions")
-          .select("score")
-          .eq("team_id", team.id)
-
-        const round2_score =
-          submissions?.reduce((sum, sub) => sum + (sub.score || 0), 0) || 0
-
-        return {
-          ...team,
-          round2_score,
-        }
-      })
-    )
-
-    // Sort by total score (Round 1 + Round 2)
-    const sorted = teamsWithRound2.sort((a, b) => {
-      const totalA = a.score + (a.round2_score || 0)
-      const totalB = b.score + (b.round2_score || 0)
-      return totalB - totalA
-    })
-
-    setTeams(sorted)
+    setTeams(data)
     setLoading(false)
   }
 
@@ -159,7 +136,7 @@ export default function LeaderboardPage() {
         ) : (
           <div className="divide-y divide-border/20">
             {filteredTeams.map((team, index) => {
-              const totalScore = team.score + (team.round2_score || 0)
+              const totalScore = team.round1_score + (team.round2_score || 0)
               return (
                 <div
                   key={team.id}
@@ -178,7 +155,7 @@ export default function LeaderboardPage() {
                   </div>
                   <div className="col-span-2 text-center">
                     <span className="inline-flex items-center rounded-full bg-blue-500/10 px-2 py-1 text-sm font-bold text-blue-400">
-                      {team.score}
+                      {team.round1_score}
                     </span>
                   </div>
                   <div className="col-span-2 text-center">

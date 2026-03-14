@@ -17,6 +17,7 @@ interface Problem {
 export function ProblemList() {
   const [problems, setProblems] = useState<Problem[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     const fetchProblems = async () => {
@@ -25,9 +26,15 @@ export function ProblemList() {
         if (response.ok) {
           const data = await response.json()
           setProblems(data)
+          setError(null)
+        } else {
+          const errorData = await response.json()
+          setError(errorData.error || "Failed to load problems")
+          console.error("API error:", errorData)
         }
       } catch (error) {
         console.error("Failed to fetch problems:", error)
+        setError("Failed to fetch problems")
       } finally {
         setLoading(false)
       }
@@ -40,6 +47,14 @@ export function ProblemList() {
     return (
       <div className="flex items-center justify-center py-16">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      </div>
+    )
+  }
+
+  if (error) {
+    return (
+      <div className="glass rounded-xl p-8 text-center">
+        <p className="text-muted-foreground">{error}</p>
       </div>
     )
   }

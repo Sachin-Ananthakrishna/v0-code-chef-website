@@ -42,9 +42,12 @@ CREATE TABLE IF NOT EXISTS public.coding_submissions (
   execution_time_ms INTEGER,
   memory_used_mb INTEGER,
   score INTEGER DEFAULT 0,
-  submission_timestamp TIMESTAMPTZ DEFAULT now(),
-  UNIQUE(team_id, problem_id)
+  submission_timestamp TIMESTAMPTZ DEFAULT now()
 );
+
+-- If the schema already has a uniqueness constraint, remove it so each submission is stored.
+ALTER TABLE public.coding_submissions
+  DROP CONSTRAINT IF EXISTS coding_submissions_team_id_problem_id_key;
 
 ALTER TABLE public.coding_submissions ENABLE ROW LEVEL SECURITY;
 
@@ -74,12 +77,18 @@ CREATE TABLE IF NOT EXISTS public.coding_round_config (
   start_time TIMESTAMPTZ,
   end_time TIMESTAMPTZ,
   duration_minutes INTEGER DEFAULT 120,
+  qualifying_teams INTEGER DEFAULT 10,
   updated_at TIMESTAMPTZ DEFAULT now()
 );
 
 INSERT INTO public.coding_round_config (id, is_started, is_finished)
 VALUES (1, false, false)
 ON CONFLICT (id) DO NOTHING;
+
+-- Ensure qualifying_teams has a default value for existing rows
+UPDATE public.coding_round_config
+SET qualifying_teams = 10
+WHERE qualifying_teams IS NULL;
 
 ALTER TABLE public.coding_round_config ENABLE ROW LEVEL SECURITY;
 
@@ -106,22 +115,32 @@ CREATE INDEX IF NOT EXISTS idx_coding_problems_published
 
 
 -- 5. Create a view for leaderboard combining scores
+-- Round 2 score is based on the best submission score per problem for each team.
 CREATE OR REPLACE VIEW public.leaderboard_combined AS
 SELECT
   t.id,
   t.team_name,
   t.college_name,
   t.score as round1_score,
+  t.penalties,
   COALESCE((
-    SELECT SUM(score)
-    FROM public.coding_submissions
-    WHERE team_id = t.id AND status = 'success'
-  ), 0) as round2_score,
+    SELECT SUM(best_score)
+    FROM (
+      SELECT MAX(score) AS best_score
+      FROM public.coding_submissions
+      WHERE team_id = t.id AND status = 'success'
+      GROUP BY problem_id
+    ) AS best_per_problem
+  ), 0) AS round2_score,
   t.score + COALESCE((
-    SELECT SUM(score)
-    FROM public.coding_submissions
-    WHERE team_id = t.id AND status = 'success'
-  ), 0) as total_score,
+    SELECT SUM(best_score)
+    FROM (
+      SELECT MAX(score) AS best_score
+      FROM public.coding_submissions
+      WHERE team_id = t.id AND status = 'success'
+      GROUP BY problem_id
+    ) AS best_per_problem
+  ), 0) AS total_score,
   t.created_at
 FROM public.teams t
 ORDER BY total_score DESC, t.team_name ASC;
