@@ -49,7 +49,6 @@ export async function POST(req: NextRequest) {
       max_score,
       sample_test_cases,
       hidden_test_cases,
-      solution_code,
     } = await req.json()
 
     // Validation
@@ -60,11 +59,10 @@ export async function POST(req: NextRequest) {
       !difficulty ||
       !max_score ||
       !sample_test_cases ||
-      !hidden_test_cases ||
-      !solution_code
+      !hidden_test_cases
     ) {
       return NextResponse.json(
-        { error: "Missing required fields: title, description, constraints, difficulty, max_score, test cases, and solution code are all required" },
+        { error: "Missing required fields: title, description, constraints, difficulty, max_score, and test cases are all required" },
         { status: 400 }
       )
     }
@@ -112,7 +110,6 @@ export async function POST(req: NextRequest) {
         sample_test_cases,
         hidden_test_cases,
         constraints,
-        solution_code,
         is_published: false,
       })
       .select()
