@@ -7,7 +7,7 @@
 Users could skip the login page entirely and navigate directly to protected dashboard pages.
 
 **Expected Flow:** Intro → Login → Rules → Round 1  
-**Actual Flow:** Intro → (skip login) → Rules ❌
+**Actual Flow:** Intro → (skip login) → Rules 
 
 ---
 
