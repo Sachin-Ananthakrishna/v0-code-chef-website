@@ -72,7 +72,7 @@ export function AdminCodingProblems() {
 
   const handleCreateProblem = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!title || !description || !constraints || !solutionCode) {
+    if (!title || !description || !constraints) {
       toast.error("Please fill in all required fields")
       return
     }
@@ -100,7 +100,6 @@ export function AdminCodingProblems() {
           max_score: parseInt(maxScore),
           sample_test_cases: sampleTestCases,
           hidden_test_cases: hiddenTestCases,
-          solution_code: solutionCode,
         }),
       })
 
@@ -113,7 +112,6 @@ export function AdminCodingProblems() {
         setMaxScore("100")
         setSampleTestCases([{ input: "", output: "" }])
         setHiddenTestCases([{ input: "", output: "", isHidden: true }])
-        setSolutionCode("")
         setDialogOpen(false)
         await fetchProblems()
       } else {
@@ -436,21 +434,6 @@ export function AdminCodingProblems() {
               </div>
             </div>
 
-            {/* Solution Code */}
-            <div className="grid gap-2 border-t border-gray-700 pt-4">
-              <Label className="font-mono text-xs uppercase tracking-widest text-gray-500">
-                Solution Code (Reference) *
-              </Label>
-              <Textarea
-                value={solutionCode}
-                onChange={(e) => setSolutionCode(e.target.value)}
-                placeholder="Provide a reference solution..."
-                rows={8}
-                className="resize-none border-gray-700 bg-gray-800 text-gray-200 placeholder:text-gray-600 font-mono text-sm"
-                required
-              />
-            </div>
-
             <div className="flex gap-2 pt-4 border-t border-gray-700">
               <Button
                 type="button"
@@ -463,7 +446,6 @@ export function AdminCodingProblems() {
                   setMaxScore("100")
                   setSampleTestCases([{ input: "", output: "" }])
                   setHiddenTestCases([{ input: "", output: "", isHidden: true }])
-                  setSolutionCode("")
                 }}
                 variant="outline"
                 className="flex-1 border-gray-700 text-gray-400 hover:text-gray-300"
