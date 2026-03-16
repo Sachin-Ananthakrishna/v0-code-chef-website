@@ -11,10 +11,10 @@ export async function POST(req: NextRequest) {
 
   const supabase = createAdminClient()
 
-  // Reset scores, penalties, and optionally clear coding submissions
+  // Reset per-round leaderboard scores and penalties.
   const { error: scoreError } = await supabase
-    .from("teams")
-    .update({ score: 0, penalties: 0 })
+    .from("leaderboard")
+    .update({ round1_score: 0, round1_penalties: 0, round2_score: 0, round2_penalties: 0 })
 
   if (scoreError) {
     return NextResponse.json({ error: scoreError.message }, { status: 500 })

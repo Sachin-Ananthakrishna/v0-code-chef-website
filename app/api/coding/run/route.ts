@@ -7,6 +7,8 @@ import { ensureTeamCanAccessRound2 } from "@/lib/coding/round2"
 const MAX_CODE_LENGTH = 120_000
 const MAX_TEST_CASES = 20
 const MAX_INPUT_LENGTH = 10_000
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export async function POST(req: NextRequest) {
   try {
@@ -19,6 +21,13 @@ export async function POST(req: NextRequest) {
     if (!problemId || !code || !language) {
       return NextResponse.json(
         { error: "Missing required fields" },
+        { status: 400 }
+      )
+    }
+
+    if (!UUID_REGEX.test(problemId)) {
+      return NextResponse.json(
+        { error: "Invalid problem ID format" },
         { status: 400 }
       )
     }

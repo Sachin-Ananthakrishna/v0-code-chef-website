@@ -72,7 +72,7 @@ export function AdminCodingProblems() {
 
   const handleCreateProblem = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!title || !description || !constraints) {
+    if (!title || !description || !constraints || !solutionCode.trim()) {
       toast.error("Please fill in all required fields")
       return
     }
@@ -96,6 +96,7 @@ export function AdminCodingProblems() {
           title,
           description,
           constraints,
+          solution_code: solutionCode,
           difficulty,
           max_score: parseInt(maxScore),
           sample_test_cases: sampleTestCases,
@@ -108,6 +109,7 @@ export function AdminCodingProblems() {
         setTitle("")
         setDescription("")
         setConstraints("")
+        setSolutionCode("")
         setDifficulty("easy")
         setMaxScore("100")
         setSampleTestCases([{ input: "", output: "" }])
@@ -270,6 +272,20 @@ export function AdminCodingProblems() {
                 onChange={(e) => setConstraints(e.target.value)}
                 placeholder="Example:&#10;1 <= n <= 1000&#10;1 <= arr[i] <= 10^9&#10;Time limit: 2 seconds"
                 rows={3}
+                className="resize-none border-gray-700 bg-gray-800 text-gray-200 placeholder:text-gray-600 font-mono text-sm"
+                required
+              />
+            </div>
+
+            <div className="grid gap-2">
+              <Label className="font-mono text-xs uppercase tracking-widest text-gray-500">
+                Reference Solution Code *
+              </Label>
+              <Textarea
+                value={solutionCode}
+                onChange={(e) => setSolutionCode(e.target.value)}
+                placeholder="Provide a correct reference solution used by admins/judges"
+                rows={6}
                 className="resize-none border-gray-700 bg-gray-800 text-gray-200 placeholder:text-gray-600 font-mono text-sm"
                 required
               />
@@ -442,6 +458,7 @@ export function AdminCodingProblems() {
                   setTitle("")
                   setDescription("")
                   setConstraints("")
+                  setSolutionCode("")
                   setDifficulty("easy")
                   setMaxScore("100")
                   setSampleTestCases([{ input: "", output: "" }])

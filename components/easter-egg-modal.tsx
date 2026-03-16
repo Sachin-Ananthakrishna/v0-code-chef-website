@@ -56,38 +56,90 @@ export function EasterEggModal({
 
     if (correct) {
       try {
+        const roundStateRes = await fetch("/api/competition/state", { cache: "no-store" })
+        if (!roundStateRes.ok) {
+          toast.error("Could not verify active round.")
+          setLoading(false)
+          return
+        }
+
+        const roundState = await roundStateRes.json()
+        if (roundState.activeRound !== "round1") {
+          toast.info("Hidden challenges are available only during Round 1.")
+          setLoading(false)
+          return
+        }
+
         const supabase = createClient()
         const {
           data: { user },
         } = await supabase.auth.getUser()
-        if (user) {
-          // Try to insert (will fail silently on duplicate due to unique constraint)
-          const { error } = await supabase.from("easter_eggs").insert({
-            team_id: user.id,
-            egg_name: eggName,
-            points_awarded: 3,
-          })
-          if (!error) {
-            // Update team score
-            const { data: team } = await supabase
-              .from("teams")
-              .select("score")
-              .eq("id", user.id)
-              .single()
-            if (team) {
-              await supabase
-                .from("teams")
-                .update({ score: team.score + 3 })
-                .eq("id", user.id)
-            }
-            toast.success("You earned +3 bonus points!")
-            onSuccess?.()
-          } else {
-            toast.info("You already completed this challenge!")
-          }
+        if (!user) {
+          toast.error("You must be logged in to claim this bonus.")
+          setLoading(false)
+          return
         }
-      } catch {
-        // silently fail
+
+        // Duplicate inserts are treated as "already completed" (unique constraint expected).
+        const { error: insertError } = await supabase.from("easter_eggs").insert({
+          team_id: user.id,
+          egg_name: eggName,
+          points_awarded: 3,
+        })
+
+        if (insertError) {
+          toast.info("You already completed this challenge!")
+          setLoading(false)
+          return
+        }
+
+        const { error: leaderboardRowError } = await supabase
+          .from("leaderboard")
+          .upsert(
+            {
+              team_id: user.id,
+              round1_score: 0,
+            },
+            { onConflict: "team_id" }
+          )
+
+        if (leaderboardRowError) {
+          console.error("Failed to ensure leaderboard row:", leaderboardRowError)
+          toast.error("Bonus recorded, but score update failed.")
+          setLoading(false)
+          return
+        }
+
+        const { data: entry, error: entryError } = await supabase
+          .from("leaderboard")
+          .select("round1_score")
+          .eq("team_id", user.id)
+          .single()
+
+        if (entryError || !entry) {
+          console.error("Failed to fetch leaderboard score after easter egg:", entryError)
+          toast.error("Bonus recorded, but score update failed.")
+          setLoading(false)
+          return
+        }
+
+        const { error: updateError } = await supabase
+          .from("leaderboard")
+          .update({ round1_score: (entry.round1_score ?? 0) + 3 })
+          .eq("team_id", user.id)
+
+        if (updateError) {
+          console.error("Failed to update team score after easter egg:", updateError)
+          toast.error("Bonus recorded, but score update failed.")
+          setLoading(false)
+          return
+        }
+
+        toast.success("You earned +3 bonus points!")
+        onSuccess?.()
+      } catch (error) {
+        console.error("Easter egg submission failed:", error)
+        toast.error("Failed to submit challenge. Please try again.")
       }
     }
     setLoading(false)

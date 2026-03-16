@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
+import { useRouter } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
 import { questions } from "@/lib/questions"
 import { Button } from "@/components/ui/button"
@@ -15,11 +16,13 @@ import {
 } from "lucide-react"
 
 export default function DashboardPage() {
+  const router = useRouter()
   const [currentQuestion, setCurrentQuestion] = useState(0)
   const [answers, setAnswers] = useState<Record<number, string>>({})
   const [timeLeft, setTimeLeft] = useState(30 * 60) // 30 minutes
   const [submitted, setSubmitted] = useState(false)
   const [userId, setUserId] = useState<string | null>(null)
+  const [activeRound, setActiveRound] = useState<"round1" | "round2" | "none">("none")
   const [ctrlFEggOpen, setCtrlFEggOpen] = useState(false)
   const [ctrlFTriggered, setCtrlFTriggered] = useState(false)
 
@@ -52,6 +55,36 @@ export default function DashboardPage() {
     loadData()
   }, [])
 
+  useEffect(() => {
+    let mounted = true
+
+    const loadRoundState = async () => {
+      try {
+        const res = await fetch("/api/competition/state", { cache: "no-store" })
+        if (!res.ok) return
+        const data = await res.json()
+        if (mounted) {
+          setActiveRound(data.activeRound ?? "none")
+          if (data.activeRound === "round2") {
+            router.replace("/dashboard/coding")
+          }
+          if (data.activeRound === "none") {
+            router.replace("/dashboard/rules")
+          }
+        }
+      } catch {
+        // Ignore transient failures.
+      }
+    }
+
+    loadRoundState()
+    const interval = setInterval(loadRoundState, 5000)
+    return () => {
+      mounted = false
+      clearInterval(interval)
+    }
+  }, [router])
+
   // Timer countdown
   useEffect(() => {
     if (submitted || timeLeft <= 0) return
@@ -80,7 +113,7 @@ export default function DashboardPage() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key === "f") {
         e.preventDefault()
-        if (!ctrlFTriggered) {
+        if (activeRound === "round1" && !ctrlFTriggered) {
           setCtrlFTriggered(true)
           setCtrlFEggOpen(true)
         }
@@ -88,7 +121,7 @@ export default function DashboardPage() {
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [ctrlFTriggered])
+  }, [ctrlFTriggered, activeRound])
 
   const selectAnswer = (questionId: number, value: string) => {
     if (submitted) return
@@ -97,8 +130,31 @@ export default function DashboardPage() {
 
   const handleSubmitAll = useCallback(async () => {
     if (!userId || submitted) return
-    setSubmitted(true)
+
+    if (activeRound !== "round1") {
+      toast.error("Round 1 is not active right now.")
+      return
+    }
+
     const supabase = createClient()
+
+    const { data: competitionState, error: competitionError } = await supabase
+      .from("competition_state")
+      .select("is_started")
+      .eq("id", 1)
+      .single()
+
+    if (competitionError) {
+      toast.error("Could not verify competition status. Please try again.")
+      return
+    }
+
+    if (!competitionState?.is_started) {
+      toast.error("Competition has not started yet.")
+      return
+    }
+
+    setSubmitted(true)
 
     let correctCount = 0
     for (const q of questions) {
@@ -106,7 +162,7 @@ export default function DashboardPage() {
       if (selected) {
         const isCorrect = selected === q.correctAnswer
         if (isCorrect) correctCount++
-        await supabase.from("answers").upsert(
+        const { error: upsertError } = await supabase.from("answers").upsert(
           {
             team_id: userId,
             question_id: q.id,
@@ -115,36 +171,81 @@ export default function DashboardPage() {
           },
           { onConflict: "team_id,question_id" }
         )
+
+        if (upsertError) {
+          console.error("Answer upsert failed:", upsertError)
+          setSubmitted(false)
+          toast.error("Failed to save answers. Please try again.")
+          return
+        }
       }
     }
 
-    // Update score
-    const { data: team } = await supabase
-      .from("teams")
-      .select("score")
-      .eq("id", userId)
+    // Ensure leaderboard row exists for this team
+    const { error: leaderboardRowError } = await supabase
+      .from("leaderboard")
+      .upsert(
+        {
+          team_id: userId,
+          round1_score: 0,
+        },
+        { onConflict: "team_id" }
+      )
+
+    if (leaderboardRowError) {
+      console.error("Leaderboard row ensure failed:", leaderboardRowError)
+      setSubmitted(false)
+      toast.error("Failed to prepare leaderboard entry.")
+      return
+    }
+
+    const { data: leaderboardEntry, error: leaderboardEntryError } = await supabase
+      .from("leaderboard")
+      .select("team_id")
+      .eq("team_id", userId)
       .single()
 
+    if (leaderboardEntryError || !leaderboardEntry) {
+      console.error("Leaderboard entry fetch failed:", leaderboardEntryError)
+      setSubmitted(false)
+      toast.error("Failed to load leaderboard entry.")
+      return
+    }
+
     // Only count MCQ points (easter egg points are stored separately)
-    const { data: easterEggPoints } = await supabase
+    const { data: easterEggPoints, error: easterEggError } = await supabase
       .from("easter_eggs")
       .select("points_awarded")
       .eq("team_id", userId)
+
+    if (easterEggError) {
+      console.error("Easter egg points fetch failed:", easterEggError)
+      setSubmitted(false)
+      toast.error("Failed to calculate bonus points.")
+      return
+    }
 
     const bonusPoints = easterEggPoints?.reduce(
       (sum, e) => sum + e.points_awarded,
       0
     ) || 0
 
-    await supabase
-      .from("teams")
-      .update({ score: correctCount + bonusPoints })
-      .eq("id", userId)
+    const { error: updateError } = await supabase
+      .from("leaderboard")
+      .update({ round1_score: correctCount + bonusPoints })
+      .eq("team_id", userId)
+
+    if (updateError) {
+      console.error("Score update failed:", updateError)
+      setSubmitted(false)
+      toast.error("Failed to update score.")
+      return
+    }
 
     toast.success(
       `Answers submitted! You got ${correctCount} out of ${questions.length} correct.`
     )
-  }, [userId, submitted, answers])
+  }, [userId, submitted, answers, activeRound])
 
   const q = questions[currentQuestion]
   const minutes = Math.floor(timeLeft / 60)
@@ -310,21 +411,23 @@ export default function DashboardPage() {
       </div>
 
       {/* Ctrl+F Easter Egg */}
-      <EasterEggModal
-        open={ctrlFEggOpen}
-        onOpenChange={setCtrlFEggOpen}
-        title="Hidden Question Found"
-        description="You discovered a secret challenge."
-        question="8, 16, 32, 64, ?"
-        options={[
-          { label: "A", value: "96" },
-          { label: "B", value: "128" },
-          { label: "C", value: "256" },
-          { label: "D", value: "512" },
-        ]}
-        correctAnswer="128"
-        eggName="ctrl_f_secret"
-      />
+      {activeRound === "round1" && (
+        <EasterEggModal
+          open={ctrlFEggOpen}
+          onOpenChange={setCtrlFEggOpen}
+          title="Hidden Question Found"
+          description="You discovered a secret challenge."
+          question="8, 16, 32, 64, ?"
+          options={[
+            { label: "A", value: "96" },
+            { label: "B", value: "128" },
+            { label: "C", value: "256" },
+            { label: "D", value: "512" },
+          ]}
+          correctAnswer="128"
+          eggName="ctrl_f_secret"
+        />
+      )}
     </div>
   )
 }

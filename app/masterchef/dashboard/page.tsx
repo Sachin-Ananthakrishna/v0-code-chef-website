@@ -38,7 +38,9 @@ interface Team {
   team_name: string
   college_name: string
   round1_score: number
+  round1_penalties?: number
   round2_score: number
+  round2_penalties?: number
   total_score: number
   penalties: number | null
 }
@@ -130,7 +132,7 @@ export default function AdminDashboardPage() {
       const res = await fetch("/api/admin/leaderboard")
       if (res.ok) {
         const data = await res.json()
-        setTeams(data || [])
+        setTeams(data?.teams || [])
       } else {
         const errorText = await res.text()
         console.error("Leaderboard fetch error:", res.status, errorText)
@@ -181,7 +183,11 @@ export default function AdminDashboardPage() {
       body: JSON.stringify({ is_started: next }),
     })
     if (res.ok) {
-      setCompetitionStarted(next)
+      const payload = await res.json()
+      setCompetitionStarted(Boolean(payload.round1Active ?? next))
+      if (payload.round1Active === true) {
+        setRound2Config((prev) => (prev ? { ...prev, is_started: false } : prev))
+      }
       toast.success(next ? "Competition started!" : "Competition stopped.")
     } else {
       toast.error("Failed to update competition state.")
@@ -209,6 +215,9 @@ export default function AdminDashboardPage() {
       
       if (res.ok) {
         setRound2Config(data)
+        if (data.round2Active === true) {
+          setCompetitionStarted(false)
+        }
         toast.success("Round 2 configuration updated")
       } else {
         const errorMsg = data?.error || "Failed to update Round 2 configuration"
@@ -253,12 +262,7 @@ export default function AdminDashboardPage() {
       body: JSON.stringify({ teamId, delta }),
     })
     if (res.ok) {
-      const { score } = await res.json()
-      setTeams((prev) =>
-        prev.map((t) =>
-          t.id === teamId ? { ...t, round1_score: score, total_score: score + (t.round2_score ?? 0) } : t
-        )
-      )
+      await fetchLeaderboard()
     } else {
       toast.error("Failed to update score.")
     }

@@ -1,6 +1,9 @@
 import { createClient } from "@/lib/supabase/server"
 import { NextRequest, NextResponse } from "next/server"
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
 export async function GET(req: NextRequest) {
   try {
     const supabase = await createClient()
@@ -15,6 +18,9 @@ export async function GET(req: NextRequest) {
 
     // Optional filter by problem ID
     const problemId = req.nextUrl.searchParams.get("problemId")
+    if (problemId && !UUID_REGEX.test(problemId)) {
+      return NextResponse.json({ error: "Invalid problemId" }, { status: 400 })
+    }
 
     let query = supabase
       .from("coding_submissions")
@@ -51,7 +57,7 @@ export async function GET(req: NextRequest) {
       )
     }
 
-    return NextResponse.json(data || [])
+    return NextResponse.json(Array.isArray(data) ? data : [])
   } catch (error) {
     console.error("Submissions error:", error)
     return NextResponse.json(

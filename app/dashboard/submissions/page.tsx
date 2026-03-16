@@ -34,7 +34,7 @@ interface Submission {
   }
 }
 
-type StatusType = "pending" | "running" | "success" | "partial" | "compilation_error" | "runtime_error" | "timeout" | "wrong_answer"
+type StatusType = "pending" | "running" | "success" | "compilation_error" | "runtime_error" | "timeout" | "wrong_answer"
 
 export default function SubmissionsPage() {
   const [submissions, setSubmissions] = useState<Submission[]>([])
@@ -67,8 +67,6 @@ export default function SubmissionsPage() {
     switch (status) {
       case "success":
         return "bg-green-500/10 text-green-400 border-green-500/40"
-      case "partial":
-        return "bg-yellow-500/10 text-yellow-400 border-yellow-500/40"
       case "compilation_error":
       case "runtime_error":
       case "wrong_answer":

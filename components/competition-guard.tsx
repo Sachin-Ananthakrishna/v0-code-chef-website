@@ -21,6 +21,7 @@ export function CompetitionGuard() {
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [fullscreenAvailable, setFullscreenAvailable] = useState(false)
   const [userId, setUserId] = useState<string | null>(null)
+  const [activeRound, setActiveRound] = useState<"round1" | "round2" | "none">("none")
   const lastPenaltyTime = useRef(0)
   const applyingPenalty = useRef(false)
 
@@ -34,6 +35,31 @@ export function CompetitionGuard() {
       if (user) setUserId(user.id)
     }
     getUser()
+  }, [])
+
+  // Keep local round state in sync so penalties apply to the active round.
+  useEffect(() => {
+    let mounted = true
+
+    const loadRoundState = async () => {
+      try {
+        const res = await fetch("/api/competition/state", { cache: "no-store" })
+        if (!res.ok) return
+        const data = await res.json()
+        if (mounted) {
+          setActiveRound(data.activeRound ?? "none")
+        }
+      } catch {
+        // Ignore transient polling failures.
+      }
+    }
+
+    loadRoundState()
+    const interval = setInterval(loadRoundState, 5000)
+    return () => {
+      mounted = false
+      clearInterval(interval)
+    }
   }, [])
 
   // Disable right-click
@@ -60,6 +86,8 @@ export function CompetitionGuard() {
   // Debounced to 3 seconds so simultaneous events (blur + visibilitychange) 
   // only trigger one penalty.
   const applyPenalty = useCallback(async () => {
+    if (activeRound === "none") return
+
     const now = Date.now()
     if (applyingPenalty.current || now - lastPenaltyTime.current < 3000) return
     applyingPenalty.current = true
@@ -69,27 +97,50 @@ export function CompetitionGuard() {
     if (userId) {
       try {
         const supabase = createClient()
-        const { data: team } = await supabase
-          .from("teams")
-          .select("score, penalties")
-          .eq("id", userId)
+        const { error: leaderboardRowError } = await supabase
+          .from("leaderboard")
+          .upsert(
+            {
+              team_id: userId,
+              round1_score: 0,
+              round1_penalties: 0,
+              round2_score: 0,
+              round2_penalties: 0,
+            },
+            { onConflict: "team_id" }
+          )
+
+        if (leaderboardRowError) {
+          throw leaderboardRowError
+        }
+
+        const { data: leaderboardEntry } = await supabase
+          .from("leaderboard")
+          .select("round1_score, round1_penalties, round2_score, round2_penalties")
+          .eq("team_id", userId)
           .single()
-        if (team) {
+
+        if (leaderboardEntry) {
+          const scoreColumn = activeRound === "round2" ? "round2_score" : "round1_score"
+          const penaltiesColumn = activeRound === "round2" ? "round2_penalties" : "round1_penalties"
+          const currentScore = (leaderboardEntry as any)[scoreColumn] ?? 0
+          const currentPenalties = (leaderboardEntry as any)[penaltiesColumn] ?? 0
+
           await supabase
-            .from("teams")
+            .from("leaderboard")
             .update({
-              score: Math.max(0, (team.score ?? 0) - 2),
-              penalties: (team.penalties ?? 0) + 1,
+              [scoreColumn]: Math.max(0, currentScore - 2),
+              [penaltiesColumn]: currentPenalties + 1,
             })
             .eq("id", userId)
         }
       } catch {
-        // silently fail — penalties column may not be migrated yet
+        // silently fail — avoid blocking user if backend update fails
       }
     }
 
     applyingPenalty.current = false
-  }, [userId])
+  }, [userId, activeRound])
 
   // Tab switch or browser minimize — only penalise on active competition pages
   useEffect(() => {

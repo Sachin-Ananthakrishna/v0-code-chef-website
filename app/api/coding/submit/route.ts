@@ -8,6 +8,37 @@ import { ensureTeamCanAccessRound2 } from "@/lib/coding/round2"
 const MAX_CODE_LENGTH = 120_000
 const MAX_TEST_CASES = 50
 const MAX_INPUT_LENGTH = 10_000
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+const deriveSubmissionStatus = (
+  testResults: Array<{ passed: boolean; error?: string }>
+):
+  | "success"
+  | "compilation_error"
+  | "runtime_error"
+  | "timeout"
+  | "wrong_answer" => {
+  if (testResults.length > 0 && testResults.every((r) => r.passed)) {
+    return "success"
+  }
+
+  const firstError = testResults.find((r) => !r.passed && r.error)?.error?.toLowerCase() ?? ""
+
+  if (firstError.includes("compile")) {
+    return "compilation_error"
+  }
+
+  if (firstError.includes("runtime")) {
+    return "runtime_error"
+  }
+
+  if (firstError.includes("time limit") || firstError.includes("timeout")) {
+    return "timeout"
+  }
+
+  return "wrong_answer"
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -20,6 +51,13 @@ export async function POST(req: NextRequest) {
     if (!problemId || !code || !language) {
       return NextResponse.json(
         { error: "Missing required fields" },
+        { status: 400 }
+      )
+    }
+
+    if (!UUID_REGEX.test(problemId)) {
+      return NextResponse.json(
+        { error: "Invalid problem ID format" },
         { status: 400 }
       )
     }
@@ -141,16 +179,11 @@ export async function POST(req: NextRequest) {
           problem_id: problemId,
           programming_language: language,
           source_code: code,
-          status:
-            score > 0
-              ? executionResult.testResults.every((r) => r.passed)
-                ? "success"
-                : "partial"
-              : "compilation_error",
+          status: deriveSubmissionStatus(executionResult.testResults),
           test_cases_passed: passedCount,
           total_test_cases: executionResult.testResults.length,
           execution_time_ms: Math.round(executionResult.totalExecutionTime),
-          memory_used_mb: executionResult.memoryUsed,
+          memory_used_mb: null,
           score,
           submission_timestamp: new Date().toISOString(),
         },
@@ -158,10 +191,66 @@ export async function POST(req: NextRequest) {
       .select()
       .single()
 
-    if (submitError) {
+    if (submitError || !submission) {
       console.error("Submit error:", submitError)
       return NextResponse.json(
         { error: "Failed to save submission" },
+        { status: 500 }
+      )
+    }
+
+    const { error: ensureLeaderboardError } = await supabase
+      .from("leaderboard")
+      .upsert(
+        {
+          team_id: user.id,
+          round1_score: 0,
+          round2_score: 0,
+        },
+        { onConflict: "team_id" }
+      )
+
+    if (ensureLeaderboardError) {
+      console.error("Leaderboard ensure error:", ensureLeaderboardError)
+      return NextResponse.json(
+        { error: "Failed to update leaderboard" },
+        { status: 500 }
+      )
+    }
+
+    const { data: allScores, error: scoresError } = await supabase
+      .from("coding_submissions")
+      .select("problem_id, score")
+      .eq("team_id", user.id)
+
+    if (scoresError) {
+      console.error("Submission scores fetch error:", scoresError)
+      return NextResponse.json(
+        { error: "Failed to update leaderboard" },
+        { status: 500 }
+      )
+    }
+
+    const bestByProblem = new Map<string, number>()
+    for (const row of allScores ?? []) {
+      const currentBest = bestByProblem.get(row.problem_id) ?? 0
+      bestByProblem.set(row.problem_id, Math.max(currentBest, row.score ?? 0))
+    }
+
+    const round2Score = Array.from(bestByProblem.values()).reduce(
+      (sum, problemBest) => sum + problemBest,
+      0
+    )
+
+    const { error: leaderboardUpdateError } = await supabase
+      .from("leaderboard")
+      .update({ round2_score: round2Score })
+      .eq("team_id", user.id)
+
+    if (leaderboardUpdateError) {
+      console.error("Leaderboard update error:", leaderboardUpdateError)
+      return NextResponse.json(
+        { error: "Failed to update leaderboard" },
         { status: 500 }
       )
     }
@@ -183,6 +272,7 @@ export async function POST(req: NextRequest) {
       ...executionResult,
       testResults: visibleResults,
       score,
+      round2Score,
       maxScore: problem.max_score,
       submission,
     })

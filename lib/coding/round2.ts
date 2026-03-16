@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { getRoundState } from '@/lib/round-state'
 
 export interface Round2Config {
   id: number
@@ -40,28 +41,39 @@ export async function getQualifiedTeamIds(
   if (limit <= 0) return []
 
   const { data, error } = await supabase
-    .from('teams')
-    .select('id')
-    .order('score', { ascending: false })
-    .order('penalties', { ascending: true })
-    .limit(limit)
+    .from('leaderboard')
+    .select('team_id, round1_score, round1_penalties')
 
   if (error || !data) return []
 
-  return data.map((row) => row.id)
+  const sorted = [...data].sort((a: any, b: any) => {
+    const scoreDiff = (b.round1_score ?? 0) - (a.round1_score ?? 0)
+    if (scoreDiff !== 0) return scoreDiff
+
+    const penaltiesA = a.round1_penalties ?? 0
+    const penaltiesB = b.round1_penalties ?? 0
+    return penaltiesA - penaltiesB
+  })
+
+  return sorted.slice(0, limit).map((row: any) => row.team_id)
 }
 
 export async function ensureTeamCanAccessRound2(
   supabase: SupabaseClient,
   teamId: string
 ): Promise<Round2AccessResult> {
+  const roundState = await getRoundState(supabase)
+  if (roundState.conflict) {
+    return { allowed: false, reason: 'Invalid round state. Contact admin.' }
+  }
+
+  if (roundState.activeRound !== 'round2') {
+    return { allowed: false, reason: 'Round 2 is not open yet' }
+  }
+
   const config = await getRound2Config(supabase)
   if (!config) {
     return { allowed: false, reason: 'Round 2 configuration not found' }
-  }
-
-  if (!config.is_started) {
-    return { allowed: false, reason: 'Round 2 is not open yet', config }
   }
 
   if (config.is_finished) {
