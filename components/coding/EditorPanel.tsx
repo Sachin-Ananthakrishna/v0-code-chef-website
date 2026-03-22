@@ -13,6 +13,9 @@ interface EditorPanelProps {
   onSubmit: (code: string, language: ProgrammingLanguage) => Promise<void>
   isRunning: boolean
   isSubmitting: boolean
+  submitDisabled?: boolean
+  submitDisabledMessage?: string
+  readOnly?: boolean
 }
 
 export function EditorPanel({
@@ -21,6 +24,9 @@ export function EditorPanel({
   onSubmit,
   isRunning,
   isSubmitting,
+  submitDisabled = false,
+  submitDisabledMessage,
+  readOnly = false,
 }: EditorPanelProps) {
   const [code, setCode] = useState(LANGUAGE_CONFIG.python.template)
   const [language, setLanguage] = useState<ProgrammingLanguage>("python")
@@ -46,7 +52,7 @@ export function EditorPanel({
         <div className="flex gap-2">
           <Button
             onClick={handleRun}
-            disabled={isRunning || isSubmitting}
+            disabled={isRunning || isSubmitting || readOnly}
             variant="outline"
             className="gap-2 border-primary/50 text-primary hover:bg-primary/10"
             size="sm"
@@ -56,11 +62,11 @@ export function EditorPanel({
             ) : (
               <Play className="h-4 w-4" />
             )}
-            Run
+            Run Code
           </Button>
           <Button
             onClick={handleSubmit}
-            disabled={isRunning || isSubmitting}
+            disabled={isRunning || isSubmitting || submitDisabled || readOnly}
             className="gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
             size="sm"
           >
@@ -69,10 +75,16 @@ export function EditorPanel({
             ) : (
               <Send className="h-4 w-4" />
             )}
-            Submit
+            Submit Code
           </Button>
         </div>
       </div>
+
+      {(submitDisabledMessage || readOnly) && (
+        <div className="mb-4 rounded-lg border border-amber-400/30 bg-amber-500/10 p-3 text-sm text-amber-300">
+          {submitDisabledMessage || "This problem is locked."}
+        </div>
+      )}
 
       {/* Editor */}
       <div className="flex-1 border border-border/30 rounded-lg overflow-hidden bg-secondary/40">
@@ -93,6 +105,7 @@ export function EditorPanel({
             tabSize: 2,
             wordWrap: "on",
             contextmenu: false,
+            readOnly,
           }}
         />
       </div>

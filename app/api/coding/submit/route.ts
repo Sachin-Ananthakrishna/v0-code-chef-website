@@ -1,44 +1,16 @@
 import { createClient } from "@/lib/supabase/server"
 import { NextRequest, NextResponse } from "next/server"
-import { executeCodeAgainstTestCases } from "@/lib/judge0"
-import { calculateScore } from "@/lib/coding/scoring"
+import { executeCodeAgainstTestCases } from "@/lib/online-compiler"
+import { calculateRound2DifficultyScore } from "@/lib/coding/scoring"
 import { isValidLanguage, ProgrammingLanguage } from "@/lib/coding/language-config"
 import { ensureTeamCanAccessRound2 } from "@/lib/coding/round2"
 
 const MAX_CODE_LENGTH = 120_000
-const MAX_TEST_CASES = 50
+const REQUIRED_PUBLIC_TEST_CASES = 3
+const REQUIRED_HIDDEN_TEST_CASES = 3
 const MAX_INPUT_LENGTH = 10_000
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-
-const deriveSubmissionStatus = (
-  testResults: Array<{ passed: boolean; error?: string }>
-):
-  | "success"
-  | "compilation_error"
-  | "runtime_error"
-  | "timeout"
-  | "wrong_answer" => {
-  if (testResults.length > 0 && testResults.every((r) => r.passed)) {
-    return "success"
-  }
-
-  const firstError = testResults.find((r) => !r.passed && r.error)?.error?.toLowerCase() ?? ""
-
-  if (firstError.includes("compile")) {
-    return "compilation_error"
-  }
-
-  if (firstError.includes("runtime")) {
-    return "runtime_error"
-  }
-
-  if (firstError.includes("time limit") || firstError.includes("timeout")) {
-    return "timeout"
-  }
-
-  return "wrong_answer"
-}
 
 export async function POST(req: NextRequest) {
   try {
@@ -97,7 +69,7 @@ export async function POST(req: NextRequest) {
     // Get problem with all test cases
     const { data: problem, error: problemError } = await supabase
       .from("coding_problems")
-      .select("id, is_published, sample_test_cases, hidden_test_cases, max_score, time_limit_ms")
+      .select("id, is_published, sample_test_cases, hidden_test_cases, difficulty, time_limit_ms")
       .eq("id", problemId)
       .eq("is_published", true)
       .single()
@@ -123,18 +95,25 @@ export async function POST(req: NextRequest) {
       )
     }
 
+    if (sampleTestCases.length !== REQUIRED_PUBLIC_TEST_CASES) {
+      return NextResponse.json(
+        { error: "Each problem must define exactly 3 public test cases." },
+        { status: 400 }
+      )
+    }
+
+    if (hiddenTestCases.length !== REQUIRED_HIDDEN_TEST_CASES) {
+      return NextResponse.json(
+        { error: "Each problem must define exactly 3 hidden test cases." },
+        { status: 400 }
+      )
+    }
+
     const allTestCases = [...sampleTestCases, ...hiddenTestCases]
 
     if (allTestCases.length === 0) {
       return NextResponse.json(
         { error: "No test cases available" },
-        { status: 400 }
-      )
-    }
-
-    if (allTestCases.length > MAX_TEST_CASES) {
-      return NextResponse.json(
-        { error: "Too many test cases" },
         { status: 400 }
       )
     }
@@ -167,93 +146,19 @@ export async function POST(req: NextRequest) {
       timeLimit
     )
 
-    const passedCount = executionResult.testResults.filter((r) => r.passed).length
-    const score = calculateScore(passedCount, executionResult.testResults.length, problem.max_score)
+    const publicResults = executionResult.testResults.slice(0, sampleTestCases.length)
+    const hiddenResults = executionResult.testResults.slice(sampleTestCases.length)
 
-    // Store submission
-    const { data: submission, error: submitError } = await supabase
-      .from("coding_submissions")
-      .insert([
-        {
-          team_id: user.id,
-          problem_id: problemId,
-          programming_language: language,
-          source_code: code,
-          status: deriveSubmissionStatus(executionResult.testResults),
-          test_cases_passed: passedCount,
-          total_test_cases: executionResult.testResults.length,
-          execution_time_ms: Math.round(executionResult.totalExecutionTime),
-          memory_used_mb: null,
-          score,
-          submission_timestamp: new Date().toISOString(),
-        },
-      ])
-      .select()
-      .single()
+    const publicPassed = publicResults.filter((r) => r.passed).length
+    const hiddenPassed = hiddenResults.filter((r) => r.passed).length
 
-    if (submitError || !submission) {
-      console.error("Submit error:", submitError)
-      return NextResponse.json(
-        { error: "Failed to save submission" },
-        { status: 500 }
-      )
-    }
-
-    const { error: ensureLeaderboardError } = await supabase
-      .from("leaderboard")
-      .upsert(
-        {
-          team_id: user.id,
-          round1_score: 0,
-          round2_score: 0,
-        },
-        { onConflict: "team_id" }
-      )
-
-    if (ensureLeaderboardError) {
-      console.error("Leaderboard ensure error:", ensureLeaderboardError)
-      return NextResponse.json(
-        { error: "Failed to update leaderboard" },
-        { status: 500 }
-      )
-    }
-
-    const { data: allScores, error: scoresError } = await supabase
-      .from("coding_submissions")
-      .select("problem_id, score")
-      .eq("team_id", user.id)
-
-    if (scoresError) {
-      console.error("Submission scores fetch error:", scoresError)
-      return NextResponse.json(
-        { error: "Failed to update leaderboard" },
-        { status: 500 }
-      )
-    }
-
-    const bestByProblem = new Map<string, number>()
-    for (const row of allScores ?? []) {
-      const currentBest = bestByProblem.get(row.problem_id) ?? 0
-      bestByProblem.set(row.problem_id, Math.max(currentBest, row.score ?? 0))
-    }
-
-    const round2Score = Array.from(bestByProblem.values()).reduce(
-      (sum, problemBest) => sum + problemBest,
-      0
+    const scoreBreakdown = calculateRound2DifficultyScore(
+      problem.difficulty,
+      publicPassed,
+      publicResults.length,
+      hiddenPassed,
+      hiddenResults.length
     )
-
-    const { error: leaderboardUpdateError } = await supabase
-      .from("leaderboard")
-      .update({ round2_score: round2Score })
-      .eq("team_id", user.id)
-
-    if (leaderboardUpdateError) {
-      console.error("Leaderboard update error:", leaderboardUpdateError)
-      return NextResponse.json(
-        { error: "Failed to update leaderboard" },
-        { status: 500 }
-      )
-    }
 
     // Hide hidden test case details in response to prevent leaking hidden inputs/outputs
     const visibleResults = executionResult.testResults.map((result, idx) => {
@@ -271,10 +176,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ...executionResult,
       testResults: visibleResults,
-      score,
-      round2Score,
-      maxScore: problem.max_score,
-      submission,
+      passedSummary: `Passed ${scoreBreakdown.totalPassed} out of ${scoreBreakdown.totalTests} test cases`,
+      score: scoreBreakdown.totalScore,
+      scoreBreakdown,
+      difficulty: problem.difficulty,
+      canFinalSubmit: true,
     })
   } catch (error) {
     console.error("Submit error:", error)

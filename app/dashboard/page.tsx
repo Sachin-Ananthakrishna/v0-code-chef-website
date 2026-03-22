@@ -15,12 +15,18 @@ import {
   Circle,
 } from "lucide-react"
 
+const ROUND1_DURATION_SECONDS = 30 * 60
+
 export default function DashboardPage() {
   const router = useRouter()
   const [currentQuestion, setCurrentQuestion] = useState(0)
   const [answers, setAnswers] = useState<Record<number, string>>({})
-  const [timeLeft, setTimeLeft] = useState(30 * 60) // 30 minutes
-  const [submitted, setSubmitted] = useState(false)
+  const [submittedAnswers, setSubmittedAnswers] = useState<Record<number, boolean>>({})
+  const [answerResults, setAnswerResults] = useState<Record<number, boolean>>({})
+  const [submittingQuestionId, setSubmittingQuestionId] = useState<number | null>(null)
+  const [timeLeft, setTimeLeft] = useState(ROUND1_DURATION_SECONDS)
+  const [roundStartTimeMs, setRoundStartTimeMs] = useState<number | null>(null)
+  const [round1Locked, setRound1Locked] = useState(false)
   const [userId, setUserId] = useState<string | null>(null)
   const [activeRound, setActiveRound] = useState<"round1" | "round2" | "none">("none")
   const [ctrlFEggOpen, setCtrlFEggOpen] = useState(false)
@@ -38,17 +44,20 @@ export default function DashboardPage() {
         // Load existing answers
         const { data: existingAnswers } = await supabase
           .from("answers")
-          .select("question_id, selected_option")
+          .select("question_id, selected_option, is_correct")
           .eq("team_id", user.id)
         if (existingAnswers && existingAnswers.length > 0) {
           const loaded: Record<number, string> = {}
+          const submittedMap: Record<number, boolean> = {}
+          const resultMap: Record<number, boolean> = {}
           existingAnswers.forEach((a) => {
             loaded[a.question_id] = a.selected_option
+            submittedMap[a.question_id] = true
+            resultMap[a.question_id] = Boolean(a.is_correct)
           })
           setAnswers(loaded)
-          if (existingAnswers.length === 30) {
-            setSubmitted(true)
-          }
+          setSubmittedAnswers(submittedMap)
+          setAnswerResults(resultMap)
         }
       }
     }
@@ -85,28 +94,70 @@ export default function DashboardPage() {
     }
   }, [router])
 
-  // Timer countdown
+  // Fetch Round 1 start time from DB and compute initial remaining time.
   useEffect(() => {
-    if (submitted || timeLeft <= 0) return
-    const interval = setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval)
-          return 0
-        }
-        return prev - 1
-      })
-    }, 1000)
-    return () => clearInterval(interval)
-  }, [submitted, timeLeft])
+    let mounted = true
 
-  // Auto-submit when time runs out
-  useEffect(() => {
-    if (timeLeft === 0 && !submitted) {
-      handleSubmitAll()
+    const syncRound1Timer = async () => {
+      try {
+        const supabase = createClient()
+        const { data, error } = await supabase
+          .from("competition_state")
+          .select("started_at, is_started")
+          .eq("id", 1)
+          .single()
+
+        if (!mounted || error || !data?.is_started || !data?.started_at) {
+          setRoundStartTimeMs(null)
+          setTimeLeft(0)
+          setRound1Locked(true)
+          return
+        }
+
+        const startMs = new Date(data.started_at).getTime()
+        const elapsed = Math.floor((Date.now() - startMs) / 1000)
+        const remaining = ROUND1_DURATION_SECONDS - elapsed
+
+        setRoundStartTimeMs(startMs)
+        if (remaining <= 0) {
+          setTimeLeft(0)
+          setRound1Locked(true)
+          return
+        }
+
+        setTimeLeft(remaining)
+        setRound1Locked(false)
+      } catch {
+        // Ignore transient failures. Existing timer state remains.
+      }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timeLeft])
+
+    syncRound1Timer()
+    return () => {
+      mounted = false
+    }
+  }, [])
+
+  // Recompute remaining time from Date.now() and started_at every second.
+  useEffect(() => {
+    if (!roundStartTimeMs) return
+
+    const interval = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - roundStartTimeMs) / 1000)
+      const remaining = ROUND1_DURATION_SECONDS - elapsed
+
+      if (remaining <= 0) {
+        setTimeLeft(0)
+        setRound1Locked(true)
+        return
+      }
+
+      setTimeLeft(remaining)
+      setRound1Locked(false)
+    }, 1000)
+
+    return () => clearInterval(interval)
+  }, [roundStartTimeMs])
 
   // Ctrl+F easter egg
   useEffect(() => {
@@ -124,133 +175,81 @@ export default function DashboardPage() {
   }, [ctrlFTriggered, activeRound])
 
   const selectAnswer = (questionId: number, value: string) => {
-    if (submitted) return
+    if (round1Locked) return
+    if (submittedAnswers[questionId]) return
     setAnswers((prev) => ({ ...prev, [questionId]: value }))
   }
 
-  const handleSubmitAll = useCallback(async () => {
-    if (!userId || submitted) return
+  const handleSubmitCurrent = useCallback(async () => {
+    if (!userId) return
+
+    const question = questions[currentQuestion]
+    const selected = answers[question.id]
+
+    if (submittedAnswers[question.id]) {
+      return
+    }
+
+    if (round1Locked || timeLeft <= 0) {
+      toast.error("Round 1 has ended.")
+      return
+    }
+
+    if (!selected) {
+      toast.error("Please select an option before submitting.")
+      return
+    }
 
     if (activeRound !== "round1") {
       toast.error("Round 1 is not active right now.")
       return
     }
 
-    const supabase = createClient()
-
-    const { data: competitionState, error: competitionError } = await supabase
-      .from("competition_state")
-      .select("is_started")
-      .eq("id", 1)
-      .single()
-
-    if (competitionError) {
-      toast.error("Could not verify competition status. Please try again.")
-      return
-    }
-
-    if (!competitionState?.is_started) {
-      toast.error("Competition has not started yet.")
-      return
-    }
-
-    setSubmitted(true)
-
-    let correctCount = 0
-    for (const q of questions) {
-      const selected = answers[q.id]
-      if (selected) {
-        const isCorrect = selected === q.correctAnswer
-        if (isCorrect) correctCount++
-        const { error: upsertError } = await supabase.from("answers").upsert(
-          {
-            team_id: userId,
-            question_id: q.id,
-            selected_option: selected,
-            is_correct: isCorrect,
-          },
-          { onConflict: "team_id,question_id" }
-        )
-
-        if (upsertError) {
-          console.error("Answer upsert failed:", upsertError)
-          setSubmitted(false)
-          toast.error("Failed to save answers. Please try again.")
-          return
-        }
-      }
-    }
-
-    // Ensure leaderboard row exists for this team
-    const { error: leaderboardRowError } = await supabase
-      .from("leaderboard")
-      .upsert(
-        {
-          team_id: userId,
-          round1_score: 0,
+    try {
+      setSubmittingQuestionId(question.id)
+      const response = await fetch("/api/round1/submit-question", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
         },
-        { onConflict: "team_id" }
-      )
+        body: JSON.stringify({
+          questionId: question.id,
+          selectedOption: selected,
+        }),
+      })
 
-    if (leaderboardRowError) {
-      console.error("Leaderboard row ensure failed:", leaderboardRowError)
-      setSubmitted(false)
-      toast.error("Failed to prepare leaderboard entry.")
-      return
+      const payload = await response.json()
+
+      if (!response.ok) {
+        toast.error(payload.error ?? "Failed to submit answer.")
+        return
+      }
+
+      setAnswers((prev) => ({
+        ...prev,
+        [question.id]: payload.selectedOption ?? selected,
+      }))
+      setSubmittedAnswers((prev) => ({ ...prev, [question.id]: true }))
+      setAnswerResults((prev) => ({ ...prev, [question.id]: Boolean(payload.isCorrect) }))
+
+      if (payload.alreadyAnswered) {
+        toast.message("Already Answered")
+      } else if (payload.isCorrect) {
+        toast.success("Correct ✅")
+      } else {
+        toast.error("Wrong ❌")
+      }
+    } catch {
+      toast.error("Failed to submit answer.")
+    } finally {
+      setSubmittingQuestionId(null)
     }
-
-    const { data: leaderboardEntry, error: leaderboardEntryError } = await supabase
-      .from("leaderboard")
-      .select("team_id")
-      .eq("team_id", userId)
-      .single()
-
-    if (leaderboardEntryError || !leaderboardEntry) {
-      console.error("Leaderboard entry fetch failed:", leaderboardEntryError)
-      setSubmitted(false)
-      toast.error("Failed to load leaderboard entry.")
-      return
-    }
-
-    // Only count MCQ points (easter egg points are stored separately)
-    const { data: easterEggPoints, error: easterEggError } = await supabase
-      .from("easter_eggs")
-      .select("points_awarded")
-      .eq("team_id", userId)
-
-    if (easterEggError) {
-      console.error("Easter egg points fetch failed:", easterEggError)
-      setSubmitted(false)
-      toast.error("Failed to calculate bonus points.")
-      return
-    }
-
-    const bonusPoints = easterEggPoints?.reduce(
-      (sum, e) => sum + e.points_awarded,
-      0
-    ) || 0
-
-    const { error: updateError } = await supabase
-      .from("leaderboard")
-      .update({ round1_score: correctCount + bonusPoints })
-      .eq("team_id", userId)
-
-    if (updateError) {
-      console.error("Score update failed:", updateError)
-      setSubmitted(false)
-      toast.error("Failed to update score.")
-      return
-    }
-
-    toast.success(
-      `Answers submitted! You got ${correctCount} out of ${questions.length} correct.`
-    )
-  }, [userId, submitted, answers, activeRound])
+  }, [answers, currentQuestion, activeRound, submittedAnswers, userId, round1Locked, timeLeft])
 
   const q = questions[currentQuestion]
   const minutes = Math.floor(timeLeft / 60)
   const seconds = timeLeft % 60
-  const answeredCount = Object.keys(answers).length
+  const answeredCount = Object.keys(submittedAnswers).length
 
   const isTimeWarning = timeLeft < 5 * 60
 
@@ -288,6 +287,12 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {round1Locked && (
+        <div className="mb-6 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm font-medium text-red-300">
+          Round 1 is locked. Time is up.
+        </div>
+      )}
+
       <div className="flex flex-col gap-6 lg:flex-row">
         {/* Question navigation sidebar */}
         <div className="flex-shrink-0 lg:w-64">
@@ -297,19 +302,20 @@ export default function DashboardPage() {
             </h3>
             <div className="grid grid-cols-6 gap-2 lg:grid-cols-5">
               {questions.map((question, index) => {
-                const isAnswered = !!answers[question.id]
+                const isAnswered = !!submittedAnswers[question.id]
                 const isCurrent = index === currentQuestion
                 return (
                   <button
                     key={question.id}
                     onClick={() => setCurrentQuestion(index)}
+                    disabled={round1Locked}
                     className={`flex h-10 w-10 items-center justify-center rounded-lg text-sm font-medium transition-all ${
                       isCurrent
                         ? "bg-primary text-primary-foreground ring-2 ring-primary/50"
                         : isAnswered
                           ? "bg-primary/15 text-primary"
                           : "bg-secondary/50 text-muted-foreground hover:bg-secondary"
-                    }`}
+                    } ${round1Locked ? "cursor-not-allowed opacity-60" : ""}`}
                     aria-label={`Question ${question.id}${isAnswered ? " (answered)" : ""}`}
                   >
                     {question.id}
@@ -345,16 +351,17 @@ export default function DashboardPage() {
             <div className="flex flex-col gap-3">
               {q.options.map((option) => {
                 const isSelected = answers[q.id] === option.value
+                const isQuestionSubmitted = Boolean(submittedAnswers[q.id])
                 return (
                   <button
                     key={option.value}
                     onClick={() => selectAnswer(q.id, option.value)}
-                    disabled={submitted}
+                    disabled={round1Locked || isQuestionSubmitted || timeLeft <= 0}
                     className={`flex items-center gap-3 rounded-xl border px-5 py-4 text-left transition-all ${
                       isSelected
                         ? "border-primary/50 bg-primary/10 text-primary"
                         : "border-border/40 bg-secondary/20 text-foreground hover:border-primary/30 hover:bg-secondary/40"
-                    } ${submitted ? "cursor-not-allowed opacity-60" : ""}`}
+                    } ${round1Locked || isQuestionSubmitted || timeLeft <= 0 ? "cursor-not-allowed opacity-60" : ""}`}
                   >
                     <span className="flex h-7 w-7 items-center justify-center rounded-full border border-current text-xs font-bold">
                       {option.label}
@@ -369,6 +376,16 @@ export default function DashboardPage() {
               })}
             </div>
 
+            {submittedAnswers[q.id] && (
+              <div className="mt-5 rounded-lg border border-border/40 bg-secondary/20 px-4 py-3 text-sm">
+                {answerResults[q.id] ? (
+                  <span className="font-semibold text-green-400">Correct ✅</span>
+                ) : (
+                  <span className="font-semibold text-red-400">Wrong ❌</span>
+                )}
+              </div>
+            )}
+
             {/* Navigation */}
             <div className="mt-8 flex items-center justify-between">
               <Button
@@ -376,35 +393,49 @@ export default function DashboardPage() {
                 onClick={() =>
                   setCurrentQuestion(Math.max(0, currentQuestion - 1))
                 }
-                disabled={currentQuestion === 0}
+                disabled={currentQuestion === 0 || round1Locked}
                 className="text-muted-foreground hover:text-foreground"
               >
                 <ChevronLeft className="mr-1 h-4 w-4" />
                 Previous
               </Button>
 
-              {currentQuestion === questions.length - 1 ? (
+              <div className="flex items-center gap-2">
                 <Button
-                  onClick={handleSubmitAll}
-                  disabled={submitted}
+                  onClick={handleSubmitCurrent}
+                  disabled={
+                    submittingQuestionId === q.id ||
+                    submittedAnswers[q.id] ||
+                    !answers[q.id] ||
+                    round1Locked ||
+                    timeLeft <= 0 ||
+                    activeRound !== "round1"
+                  }
                   className="bg-primary text-primary-foreground hover:bg-primary/90 font-semibold"
                 >
-                  {submitted ? "Submitted" : "Submit All Answers"}
+                  {submittedAnswers[q.id]
+                    ? "Already Answered"
+                    : submittingQuestionId === q.id
+                      ? "Submitting..."
+                      : "Submit"}
                 </Button>
-              ) : (
-                <Button
-                  variant="ghost"
-                  onClick={() =>
-                    setCurrentQuestion(
-                      Math.min(questions.length - 1, currentQuestion + 1)
-                    )
-                  }
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  Next
-                  <ChevronRight className="ml-1 h-4 w-4" />
-                </Button>
-              )}
+
+                {currentQuestion !== questions.length - 1 && (
+                  <Button
+                    variant="ghost"
+                    onClick={() =>
+                      setCurrentQuestion(
+                        Math.min(questions.length - 1, currentQuestion + 1)
+                      )
+                    }
+                    disabled={round1Locked}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    Next
+                    <ChevronRight className="ml-1 h-4 w-4" />
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
         </div>

@@ -82,7 +82,7 @@ export function CompetitionGuard() {
     document.documentElement.requestFullscreen().catch(() => {})
   }
 
-  // Apply a -2 point penalty and show the warning modal.
+  // Apply a round-specific penalty and show the warning modal.
   // Debounced to 3 seconds so simultaneous events (blur + visibilitychange) 
   // only trigger one penalty.
   const applyPenalty = useCallback(async () => {
@@ -97,42 +97,84 @@ export function CompetitionGuard() {
     if (userId) {
       try {
         const supabase = createClient()
-        const { error: leaderboardRowError } = await supabase
+        let { data: leaderboardEntry, error: leaderboardReadError } = await supabase
           .from("leaderboard")
-          .upsert(
-            {
-              team_id: userId,
-              round1_score: 0,
-              round1_penalties: 0,
-              round2_score: 0,
-              round2_penalties: 0,
-            },
-            { onConflict: "team_id" }
-          )
+          .select("team_id, round1_score, round2_score, round1_penalties, round2_penalties")
+          .eq("team_id", userId)
+          .maybeSingle()
 
-        if (leaderboardRowError) {
-          throw leaderboardRowError
+        if (leaderboardReadError) {
+          throw leaderboardReadError
         }
 
-        const { data: leaderboardEntry } = await supabase
-          .from("leaderboard")
-          .select("round1_score, round1_penalties, round2_score, round2_penalties")
-          .eq("team_id", userId)
-          .single()
+        if (!leaderboardEntry) {
+          const { data: insertedLeaderboardRow, error: leaderboardInsertError } = await supabase
+            .from("leaderboard")
+            .insert({
+              team_id: userId,
+              round1_score: 0,
+              round2_score: 0,
+              round1_penalties: 0,
+              round2_penalties: 0,
+            })
+            .select("team_id, round1_score, round2_score, round1_penalties, round2_penalties")
+            .single()
+
+          if (leaderboardInsertError || !insertedLeaderboardRow) {
+            throw leaderboardInsertError
+          }
+
+          leaderboardEntry = insertedLeaderboardRow
+        }
 
         if (leaderboardEntry) {
-          const scoreColumn = activeRound === "round2" ? "round2_score" : "round1_score"
           const penaltiesColumn = activeRound === "round2" ? "round2_penalties" : "round1_penalties"
-          const currentScore = (leaderboardEntry as any)[scoreColumn] ?? 0
+          const penaltyIncrement = activeRound === "round1" ? 2 : 1
           const currentPenalties = (leaderboardEntry as any)[penaltiesColumn] ?? 0
+          const nextPenalties = currentPenalties + penaltyIncrement
 
-          await supabase
-            .from("leaderboard")
+          console.log("DB penalties:", currentPenalties)
+          console.log("[CompetitionGuard] Penalty before update:", {
+            teamId: userId,
+            activeRound,
+            penaltiesColumn,
+            currentPenalties,
+            nextPenalties,
+          })
+
+          const { error: penaltyUpdateError } = await supabase
+          .from("leaderboard")
             .update({
-              [scoreColumn]: Math.max(0, currentScore - 2),
-              [penaltiesColumn]: currentPenalties + 1,
+              [penaltiesColumn]: nextPenalties,
+              updated_at: new Date().toISOString(),
             })
-            .eq("id", userId)
+            .eq("team_id", userId)
+
+          if (penaltyUpdateError) {
+            throw penaltyUpdateError
+          }
+
+          const { data: updatedPenaltyEntry, error: updatedPenaltyReadError } = await supabase
+            .from("leaderboard")
+            .select("round1_penalties, round2_penalties")
+            .eq("team_id", userId)
+            .single()
+
+          if (updatedPenaltyReadError) {
+            throw updatedPenaltyReadError
+          }
+
+          const updatedPenalties =
+            activeRound === "round2"
+              ? updatedPenaltyEntry?.round2_penalties ?? nextPenalties
+              : updatedPenaltyEntry?.round1_penalties ?? nextPenalties
+
+          console.log("[CompetitionGuard] Penalty after update:", {
+            teamId: userId,
+            activeRound,
+            penaltiesColumn,
+            updatedPenalties,
+          })
         }
       } catch {
         // silently fail — avoid blocking user if backend update fails
@@ -203,9 +245,11 @@ export function CompetitionGuard() {
           </DialogHeader>
 
           <div className="my-2 rounded-lg bg-red-500/10 px-4 py-4 text-center ring-1 ring-red-500/20">
-            <span className="text-2xl font-bold text-red-400">−2 points</span>
+            <span className="text-2xl font-bold text-red-400">
+              {activeRound === "round1" ? "⚠️ Penalty -2 applied" : "Penalty -1 applied"}
+            </span>
             <p className="mt-1 text-xs text-muted-foreground">
-              Repeated violations will further reduce your score.
+              Repeated violations can affect your ranking.
             </p>
           </div>
 

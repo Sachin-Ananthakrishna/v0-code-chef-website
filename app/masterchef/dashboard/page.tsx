@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useMemo, Fragment } from "react"
 import { useRouter } from "next/navigation"
 import {
   Terminal,
@@ -10,11 +10,7 @@ import {
   RefreshCw,
   Trophy,
   MessageSquare,
-  Plus,
-  Minus,
   Send,
-  ChevronUp,
-  ChevronDown,
   Loader2,
   Code2,
   FileText,
@@ -45,25 +41,40 @@ interface Team {
   penalties: number | null
 }
 
-interface Submission {
+interface Round2Submission {
   id: string
   team_id: string
+  test_cases_passed: number | null
+  total_test_cases: number | null
+  execution_time_ms: number | null
+  memory_used_mb: number | null
   team: {
     id: string
     team_name: string
     college_name: string
   }
   problem_id: string
-  coding_problems: {
+  coding_problem: {
     id: string
     title: string
-  }
+  } | null
   programming_language: string
   status: string
   score: number
   submission_timestamp: string
   source_code: string
 }
+
+interface Round1Submission {
+  id: string
+  question_id: number
+  selected_option: string
+  is_correct: boolean
+  created_at: string
+}
+
+type LeaderboardRound = "round1" | "round2"
+type SubmissionsRound = "round1" | "round2"
 
 type Tab = "competition" | "leaderboard" | "messaging" | "coding" | "submissions"
 
@@ -73,6 +84,7 @@ export default function AdminDashboardPage() {
 
   // Competition state (Round 1)
   const [competitionStarted, setCompetitionStarted] = useState(false)
+  const [competitionStartTime, setCompetitionStartTime] = useState<string | null>(null)
   const [competitionLoading, setCompetitionLoading] = useState(false)
   const [stateLoading, setStateLoading] = useState(true)
 
@@ -92,12 +104,15 @@ export default function AdminDashboardPage() {
   // Leaderboard
   const [teams, setTeams] = useState<Team[]>([])
   const [leaderboardLoading, setLeaderboardLoading] = useState(false)
-  const [adjusting, setAdjusting] = useState<string | null>(null)
+  const [leaderboardRound, setLeaderboardRound] = useState<LeaderboardRound>("round1")
 
   // Submissions
-  const [submissions, setSubmissions] = useState<Submission[]>([])
+  const [submissionsRound, setSubmissionsRound] = useState<SubmissionsRound>("round1")
+  const [selectedSubmissionTeamId, setSelectedSubmissionTeamId] = useState<string | null>(null)
+  const [round1Submissions, setRound1Submissions] = useState<Round1Submission[]>([])
+  const [round2Submissions, setRound2Submissions] = useState<Round2Submission[]>([])
   const [submissionsLoading, setSubmissionsLoading] = useState(false)
-  const [selectedSubmission, setSelectedSubmission] = useState<Submission | null>(null)
+  const [expandedRound2SubmissionId, setExpandedRound2SubmissionId] = useState<string | null>(null)
 
   // Messaging
   const [messageTarget, setMessageTarget] = useState("all")
@@ -110,6 +125,7 @@ export default function AdminDashboardPage() {
     if (res.ok) {
       const data = await res.json()
       setCompetitionStarted(data.is_started ?? false)
+      setCompetitionStartTime(data.started_at ?? null)
     }
     setStateLoading(false)
   }, [])
@@ -148,23 +164,11 @@ export default function AdminDashboardPage() {
     }
   }, [])
 
-  // ── Fetch submissions ───────────────────────────────────────────────────
-  const fetchSubmissions = useCallback(async () => {
-    setSubmissionsLoading(true)
-    const res = await fetch("/api/admin/coding/submissions")
-    if (res.ok) {
-      const data = await res.json()
-      setSubmissions(data)
-    }
-    setSubmissionsLoading(false)
-  }, [])
-
   useEffect(() => {
     fetchCompetitionState()
     fetchRound2Config()
     fetchLeaderboard()
-    fetchSubmissions()
-  }, [fetchCompetitionState, fetchRound2Config, fetchLeaderboard, fetchSubmissions])
+  }, [fetchCompetitionState, fetchRound2Config, fetchLeaderboard])
 
   // Auto-refresh leaderboard every 15 seconds when on that tab
   useEffect(() => {
@@ -217,6 +221,7 @@ export default function AdminDashboardPage() {
         setRound2Config(data)
         if (data.round2Active === true) {
           setCompetitionStarted(false)
+          setCompetitionStartTime(null)
         }
         toast.success("Round 2 configuration updated")
       } else {
@@ -251,22 +256,6 @@ export default function AdminDashboardPage() {
     } finally {
       setResettingLeaderboard(false)
     }
-  }
-
-  // ── Adjust score ─────────────────────────────────────────────────────────
-  const adjustScore = async (teamId: string, delta: number) => {
-    setAdjusting(teamId + delta)
-    const res = await fetch("/api/admin/score", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ teamId, delta }),
-    })
-    if (res.ok) {
-      await fetchLeaderboard()
-    } else {
-      toast.error("Failed to update score.")
-    }
-    setAdjusting(null)
   }
 
   // ── Send message ─────────────────────────────────────────────────────────
@@ -310,6 +299,114 @@ export default function AdminDashboardPage() {
     { id: "coding", label: "Coding Problems", icon: <Code2 className="h-4 w-4" /> },
     { id: "submissions", label: "Submissions", icon: <FileText className="h-4 w-4" /> },
   ]
+
+  const formatDateTime = (value: string | null | undefined) => {
+    if (!value) return "-"
+    return new Date(value).toLocaleString()
+  }
+
+  const formatSubmissionTime = (value: string | null | undefined) => {
+    if (!value) return "-"
+
+    const date = new Date(value)
+    if (Number.isNaN(date.getTime())) return "-"
+
+    return date.toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    })
+  }
+
+  const formatExecutionTime = (value: number | null | undefined) => {
+    if (value == null) return "-"
+    if (value < 1000) return `${value} ms`
+    return `${(value / 1000).toFixed(3)} s`
+  }
+
+  const leaderboardRows = [...teams].sort((a, b) => {
+    if (leaderboardRound === "round1") {
+      const totalA = (a.round1_score ?? 0) - (a.round1_penalties ?? 0)
+      const totalB = (b.round1_score ?? 0) - (b.round1_penalties ?? 0)
+      const totalDiff = totalB - totalA
+      if (totalDiff !== 0) return totalDiff
+
+      const penaltyDiff = (a.round1_penalties ?? 0) - (b.round1_penalties ?? 0)
+      if (penaltyDiff !== 0) return penaltyDiff
+      return a.team_name.localeCompare(b.team_name)
+    }
+
+    const scoreDiff = (b.round2_score ?? 0) - (a.round2_score ?? 0)
+    if (scoreDiff !== 0) return scoreDiff
+
+    const penaltyDiff = (a.round2_penalties ?? 0) - (b.round2_penalties ?? 0)
+    if (penaltyDiff !== 0) return penaltyDiff
+
+    return a.team_name.localeCompare(b.team_name)
+  })
+
+  const submissionTeams = useMemo(
+    () =>
+      [...teams].sort((a, b) => {
+        return a.team_name.localeCompare(b.team_name)
+      }),
+    [teams]
+  )
+
+  const selectedTeam = submissionTeams.find((team) => team.id === selectedSubmissionTeamId) ?? null
+
+  const fetchSubmissionsForTeam = useCallback(
+    async (teamId: string, round: SubmissionsRound) => {
+      setSubmissionsLoading(true)
+      setExpandedRound2SubmissionId(null)
+
+      try {
+        if (round === "round1") {
+          const res = await fetch(
+            `/api/admin/round1/submissions?teamId=${encodeURIComponent(teamId)}`
+          )
+
+          if (res.ok) {
+            const data = await res.json()
+            setRound1Submissions(Array.isArray(data.submissions) ? data.submissions : [])
+            setRound2Submissions([])
+          } else {
+            setRound1Submissions([])
+            toast.error("Failed to load Round 1 submissions")
+          }
+          return
+        }
+
+        const res = await fetch(
+          `/api/admin/coding/submissions?teamId=${encodeURIComponent(teamId)}`
+        )
+
+        if (res.ok) {
+          const data = await res.json()
+          const normalized = Array.isArray(data) ? data : []
+          const sorted = normalized.sort((a: Round2Submission, b: Round2Submission) => {
+            const aTime = new Date(a.submission_timestamp).getTime() || 0
+            const bTime = new Date(b.submission_timestamp).getTime() || 0
+            return bTime - aTime
+          })
+          setRound2Submissions(sorted)
+          setRound1Submissions([])
+        } else {
+          setRound2Submissions([])
+          toast.error("Failed to load Round 2 submissions")
+        }
+      } finally {
+        setSubmissionsLoading(false)
+      }
+    },
+    []
+  )
+
+  useEffect(() => {
+    if (!selectedSubmissionTeamId) return
+    fetchSubmissionsForTeam(selectedSubmissionTeamId, submissionsRound)
+  }, [selectedSubmissionTeamId, submissionsRound, fetchSubmissionsForTeam])
 
   return (
     <div className="min-h-svh bg-gray-950 text-gray-100">
@@ -372,185 +469,129 @@ export default function AdminDashboardPage() {
         {/* ── COMPETITION TAB ───────────────────────────────────────── */}
         {activeTab === "competition" && (
           <div className="flex flex-col gap-6">
-            <div className="rounded-xl border border-gray-800 bg-gray-900 p-8">
-              <h2 className="mb-1 font-mono text-sm uppercase tracking-widest text-gray-500">
-                Competition Control
-              </h2>
-              <p className="mb-6 text-sm text-gray-400">
-                Teams can watch the intro and read the rules at any time. They
-                cannot enter Round 1 until you click Start.
-              </p>
-
-              <div
-                className={`mb-8 rounded-lg border p-6 text-center ${
-                  competitionStarted
-                    ? "border-green-500/30 bg-green-950/30"
-                    : "border-amber-500/30 bg-amber-950/20"
-                }`}
-              >
-                <p className="font-mono text-xs uppercase tracking-widest text-gray-500">
-                  Current status
+            <div className="grid gap-6 lg:grid-cols-2">
+              <div className="rounded-xl border border-gray-800 bg-gray-900 p-6">
+                <h2 className="mb-1 font-mono text-sm uppercase tracking-widest text-gray-500">
+                  Round 1 Controls
+                </h2>
+                <p className="mb-5 text-sm text-gray-400">
+                  Start or stop MCQ round access for all teams.
                 </p>
-                <p
-                  className={`mt-2 text-3xl font-bold ${
-                    competitionStarted ? "text-green-400" : "text-amber-400"
-                  }`}
-                >
-                  {competitionStarted ? "COMPETITION LIVE" : "WAITING TO START"}
-                </p>
-              </div>
 
-              <Button
-                onClick={handleToggleCompetition}
-                disabled={competitionLoading || stateLoading}
-                className={`w-full gap-2 font-mono font-semibold ${
-                  competitionStarted
-                    ? "border border-red-500/40 bg-red-500/10 text-red-400 hover:bg-red-500/20"
-                    : "border border-green-500/40 bg-green-500/10 text-green-400 hover:bg-green-500/20"
-                }`}
-              >
-                {competitionLoading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : competitionStarted ? (
-                  <Square className="h-4 w-4" />
-                ) : (
-                  <Play className="h-4 w-4" />
-                )}
-                {competitionStarted ? "Stop Competition" : "Start Competition"}
-              </Button>
-            </div>
-
-            <div className="rounded-xl border border-gray-800 bg-gray-900 p-8">
-              <h2 className="mb-1 font-mono text-sm uppercase tracking-widest text-gray-500">
-                Round 2 Control
-              </h2>
-              <p className="mb-6 text-sm text-gray-400">
-                Configure Round 2 access and qualification rules for coding problems.
-              </p>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="rounded-lg border border-gray-800 bg-black/20 p-5">
+                <div className="mb-5 rounded-lg border border-gray-800 bg-black/20 p-4">
                   <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
                     Status
                   </p>
-                  <p className="mt-2 text-2xl font-bold text-primary">
-                    {round2Loading
-                      ? "Loading..."
-                      : round2Config?.is_started
-                      ? "OPEN"
-                      : "CLOSED"}
+                  <p className={`mt-2 text-2xl font-bold ${competitionStarted ? "text-green-400" : "text-amber-400"}`}>
+                    {competitionStarted ? "Started" : "Not Started"}
                   </p>
                 </div>
 
-                <div className="rounded-lg border border-gray-800 bg-black/20 p-5">
+                <div className="mb-5 rounded-lg border border-gray-800 bg-black/20 p-4">
                   <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                    Qualifying Teams
+                    Start Time
                   </p>
-                  <div className="mt-2 flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        const newVal = Math.max(0, (round2Config?.qualifying_teams ?? 0) - 1)
-                        setRound2Config((prev) =>
-                          prev ? { ...prev, qualifying_teams: newVal } : prev
-                        )
-                        updateRound2Config({ qualifying_teams: newVal })
-                      }}
-                      disabled={round2Loading || round2Updating || (round2Config?.qualifying_teams ?? 0) <= 0}
-                      className="flex h-9 w-9 items-center justify-center rounded border border-red-500/30 bg-red-950/30 text-red-400 hover:bg-red-500/20 disabled:opacity-40"
-                      aria-label="Decrease qualifying teams"
-                    >
-                      <Minus className="h-4 w-4" />
-                    </button>
-                    <Input
-                      type="number"
-                      min={0}
-                      value={round2Config?.qualifying_teams ?? 0}
-                      onChange={(e) => {
-                        const val = Number(e.target.value)
-                        setRound2Config((prev) =>
-                          prev ? { ...prev, qualifying_teams: val } : prev
-                        )
-                      }}
-                      className="w-20 text-center"
-                    />
-                    <button
-                      onClick={() => {
-                        const newVal = (round2Config?.qualifying_teams ?? 0) + 1
-                        setRound2Config((prev) =>
-                          prev ? { ...prev, qualifying_teams: newVal } : prev
-                        )
-                        updateRound2Config({ qualifying_teams: newVal })
-                      }}
-                      disabled={round2Loading || round2Updating}
-                      className="flex h-9 w-9 items-center justify-center rounded border border-green-500/30 bg-green-950/30 text-green-400 hover:bg-green-500/20 disabled:opacity-40"
-                      aria-label="Increase qualifying teams"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </button>
-                    <Button
-                      size="sm"
-                      disabled={round2Loading || round2Updating}
-                      onClick={() =>
-                        updateRound2Config({
-                          qualifying_teams: round2Config?.qualifying_teams ?? 0,
-                        })
+                  <p className="mt-2 font-mono text-sm text-gray-300">{formatDateTime(competitionStartTime)}</p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Button
+                    onClick={() => {
+                      if (!competitionStarted) {
+                        handleToggleCompetition()
                       }
-                      className="gap-2 border border-green-500/40 bg-green-500/10 text-green-400 hover:bg-green-500/20"
-                    >
-                      {round2Updating ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        "Save"
-                      )}
-                    </Button>
-                  </div>
+                    }}
+                    disabled={competitionLoading || stateLoading || competitionStarted}
+                    className="gap-2 border border-green-500/40 bg-green-500/10 text-green-400 hover:bg-green-500/20"
+                  >
+                    {competitionLoading && !competitionStarted ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+                    Start
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      if (competitionStarted) {
+                        handleToggleCompetition()
+                      }
+                    }}
+                    disabled={competitionLoading || stateLoading || !competitionStarted}
+                    className="gap-2 border border-red-500/40 bg-red-500/10 text-red-400 hover:bg-red-500/20"
+                  >
+                    {competitionLoading && competitionStarted ? <Loader2 className="h-4 w-4 animate-spin" /> : <Square className="h-4 w-4" />}
+                    Stop
+                  </Button>
                 </div>
               </div>
 
-              <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <p className="text-sm text-gray-400">
-                    Toggle Round 2 open/closed state. When closed, teams cannot run or submit solutions.
+              <div className="rounded-xl border border-gray-800 bg-gray-900 p-6">
+                <h2 className="mb-1 font-mono text-sm uppercase tracking-widest text-gray-500">
+                  Round 2 Controls
+                </h2>
+                <p className="mb-5 text-sm text-gray-400">
+                  Start or stop coding round access and review duration.
+                </p>
+
+                <div className="mb-5 rounded-lg border border-gray-800 bg-black/20 p-4">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                    Status
+                  </p>
+                  <p className={`mt-2 text-2xl font-bold ${round2Config?.is_started ? "text-green-400" : "text-amber-400"}`}>
+                    {round2Loading ? "Loading..." : round2Config?.is_started ? "Started" : "Not Started"}
                   </p>
                 </div>
-                <Button
-                  onClick={() =>
-                    updateRound2Config({
-                      is_started: !round2Config?.is_started,
-                    })
-                  }
-                  disabled={round2Loading || round2Updating}
-                  className={`w-full sm:w-auto gap-2 font-mono font-semibold ${
-                    round2Config?.is_started
-                      ? "border border-red-500/40 bg-red-500/10 text-red-400 hover:bg-red-500/20"
-                      : "border border-green-500/40 bg-green-500/10 text-green-400 hover:bg-green-500/20"
-                  }`}
-                >
-                  {round2Updating ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : round2Config?.is_started ? (
-                    <Square className="h-4 w-4" />
-                  ) : (
-                    <Play className="h-4 w-4" />
-                  )}
-                  {round2Config?.is_started ? "Close Round 2" : "Open Round 2"}
-                </Button>
-              </div>
 
-              <div className="mt-4">
-                <Button
-                  variant="destructive"
-                  onClick={handleResetLeaderboard}
-                  disabled={resettingLeaderboard}
-                  className="w-full gap-2 font-mono text-sm"
-                >
-                  {resettingLeaderboard ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    "Reset Leaderboard"
-                  )}
-                </Button>
+                <div className="mb-5 rounded-lg border border-gray-800 bg-black/20 p-4">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                    Duration
+                  </p>
+                  <p className="mt-2 font-mono text-sm text-gray-300">
+                    {round2Config?.duration_minutes ? `${round2Config.duration_minutes} minutes` : "-"}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Button
+                    onClick={() => {
+                      if (!round2Config?.is_started) {
+                        updateRound2Config({ is_started: true })
+                      }
+                    }}
+                    disabled={round2Loading || round2Updating || Boolean(round2Config?.is_started)}
+                    className="gap-2 border border-green-500/40 bg-green-500/10 text-green-400 hover:bg-green-500/20"
+                  >
+                    {round2Updating && !round2Config?.is_started ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+                    Start
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      if (round2Config?.is_started) {
+                        updateRound2Config({ is_started: false })
+                      }
+                    }}
+                    disabled={round2Loading || round2Updating || !round2Config?.is_started}
+                    className="gap-2 border border-red-500/40 bg-red-500/10 text-red-400 hover:bg-red-500/20"
+                  >
+                    {round2Updating && round2Config?.is_started ? <Loader2 className="h-4 w-4 animate-spin" /> : <Square className="h-4 w-4" />}
+                    Stop
+                  </Button>
+                </div>
               </div>
+            </div>
+
+            <div className="rounded-xl border border-gray-800 bg-gray-900 p-6">
+              <h3 className="mb-1 font-mono text-sm uppercase tracking-widest text-gray-500">
+                Leaderboard Control
+              </h3>
+              <p className="mb-4 text-sm text-gray-400">
+                Reset scores and submissions when preparing a fresh competition run.
+              </p>
+              <Button
+                variant="destructive"
+                onClick={handleResetLeaderboard}
+                disabled={resettingLeaderboard}
+                className="w-full gap-2 font-mono text-sm"
+              >
+                {resettingLeaderboard ? <Loader2 className="h-4 w-4 animate-spin" /> : "Reset Leaderboard"}
+              </Button>
             </div>
           </div>
         )}
@@ -558,22 +599,42 @@ export default function AdminDashboardPage() {
         {/* ── LEADERBOARD TAB ───────────────────────────────────────── */}
         {activeTab === "leaderboard" && (
           <div className="flex flex-col gap-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <h2 className="font-mono text-sm uppercase tracking-widest text-gray-500">
                 Leaderboard — {teams.length} teams
               </h2>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={fetchLeaderboard}
-                disabled={leaderboardLoading}
-                className="gap-2 font-mono text-xs text-gray-500 hover:text-green-400"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${leaderboardLoading ? "animate-spin" : ""}`}
-                />
-                Refresh
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={leaderboardRound === "round1" ? "default" : "outline"}
+                  onClick={() => setLeaderboardRound("round1")}
+                  className="font-mono"
+                >
+                  Round 1
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={leaderboardRound === "round2" ? "default" : "outline"}
+                  onClick={() => setLeaderboardRound("round2")}
+                  className="font-mono"
+                >
+                  Round 2
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={fetchLeaderboard}
+                  disabled={leaderboardLoading}
+                  className="gap-2 font-mono text-xs text-gray-500 hover:text-green-400"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${leaderboardLoading ? "animate-spin" : ""}`}
+                  />
+                  Refresh
+                </Button>
+              </div>
             </div>
 
             {leaderboardLoading ? (
@@ -588,16 +649,27 @@ export default function AdminDashboardPage() {
                     <tr className="border-b border-gray-800 text-left font-mono text-xs uppercase tracking-wider text-gray-500">
                       <th className="px-4 py-3 w-12">Rank</th>
                       <th className="px-4 py-3">Team</th>
-                      <th className="px-4 py-3">College</th>
-                      <th className="px-4 py-3 text-right">R1</th>
-                      <th className="px-4 py-3 text-right">R2</th>
-                      <th className="px-4 py-3 text-right">Total</th>
-                      <th className="px-4 py-3 text-right">Pen.</th>
-                      <th className="px-4 py-3 text-center">Adjust</th>
+                      {leaderboardRound === "round1" ? (
+                        <>
+                          <th className="px-4 py-3 text-right">Received Score</th>
+                          <th className="px-4 py-3 text-right">Penalties</th>
+                          <th className="px-4 py-3 text-right">Total Score</th>
+                        </>
+                      ) : (
+                        <>
+                          <th className="px-4 py-3 text-right">Round 2 Score</th>
+                          <th className="px-4 py-3 text-right">Round 2 Penalties</th>
+                          <th className="px-4 py-3 text-right">Total Score</th>
+                        </>
+                      )}
                     </tr>
                   </thead>
                   <tbody>
-                    {teams.map((team, index) => (
+                    {leaderboardRows.map((team, index) => {
+                      const round1Total = (team.round1_score ?? 0) - (team.round1_penalties ?? 0)
+                      const round2Total = (team.round2_score ?? 0) - (team.round2_penalties ?? 0)
+
+                      return (
                       <tr
                         key={team.id}
                         className="border-b border-gray-800/50 transition-colors hover:bg-gray-800/30"
@@ -606,50 +678,29 @@ export default function AdminDashboardPage() {
                           #{index + 1}
                         </td>
                         <td className="px-4 py-3 font-medium text-gray-100">
-                          {team.team_name}
+                          <div>{team.team_name}</div>
+                          <div className="text-xs text-gray-500">{team.college_name}</div>
                         </td>
-                        <td className="px-4 py-3 text-gray-400">
-                          {team.college_name}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono font-bold text-green-400">
-                          {team.round1_score}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono font-bold text-teal-400">
-                          {team.round2_score}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono font-bold text-primary">
-                          {team.total_score}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono text-red-400/70">
-                          {team.penalties ?? 0}
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center justify-center gap-2">
-                            <button
-                              onClick={() => adjustScore(team.id, -1)}
-                              disabled={adjusting === team.id + (-1)}
-                              className="flex h-7 w-7 items-center justify-center rounded border border-red-500/30 bg-red-950/30 text-red-400 hover:bg-red-500/20 disabled:opacity-40"
-                              aria-label={`Decrease ${team.team_name} score`}
-                            >
-                              <Minus className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              onClick={() => adjustScore(team.id, 1)}
-                              disabled={adjusting === team.id + 1}
-                              className="flex h-7 w-7 items-center justify-center rounded border border-green-500/30 bg-green-950/30 text-green-400 hover:bg-green-500/20 disabled:opacity-40"
-                              aria-label={`Increase ${team.team_name} score`}
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </td>
+                        {leaderboardRound === "round1" ? (
+                          <>
+                            <td className="px-4 py-3 text-right font-mono font-bold text-green-400">{team.round1_score ?? 0}</td>
+                            <td className="px-4 py-3 text-right font-mono text-red-400/70">{team.round1_penalties ?? 0}</td>
+                            <td className="px-4 py-3 text-right font-mono font-bold text-primary">{round1Total}</td>
+                          </>
+                        ) : (
+                          <>
+                            <td className="px-4 py-3 text-right font-mono font-bold text-teal-400">{team.round2_score ?? 0}</td>
+                            <td className="px-4 py-3 text-right font-mono text-red-400/70">{team.round2_penalties ?? 0}</td>
+                            <td className="px-4 py-3 text-right font-mono font-bold text-primary">{round2Total}</td>
+                          </>
+                        )}
                       </tr>
-                    ))}
+                    )})}
 
                     {teams.length === 0 && !leaderboardLoading && (
                       <tr>
                         <td
-                          colSpan={8}
+                          colSpan={5}
                           className="px-4 py-12 text-center font-mono text-sm text-gray-600"
                         >
                           No teams registered yet.
@@ -666,120 +717,171 @@ export default function AdminDashboardPage() {
         {/* ── SUBMISSIONS TAB ───────────────────────────────────────── */}
         {activeTab === "submissions" && (
           <div className="flex flex-col gap-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <h2 className="font-mono text-sm uppercase tracking-widest text-gray-500">
-                Submissions — {submissions.length}
+                Submissions Monitoring
               </h2>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={fetchSubmissions}
-                disabled={submissionsLoading}
-                className="gap-2 font-mono text-xs text-gray-500 hover:text-green-400"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${submissionsLoading ? "animate-spin" : ""}`}
-                />
-                Refresh
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={submissionsRound === "round1" ? "default" : "outline"}
+                  onClick={() => setSubmissionsRound("round1")}
+                  className="font-mono"
+                >
+                  Round 1
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={submissionsRound === "round2" ? "default" : "outline"}
+                  onClick={() => setSubmissionsRound("round2")}
+                  className="font-mono"
+                >
+                  Round 2
+                </Button>
+              </div>
             </div>
 
-            <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-gray-800 text-left font-mono text-xs uppercase tracking-wider text-gray-500">
-                    <th className="px-4 py-3">When</th>
-                    <th className="px-4 py-3">Team</th>
-                    <th className="px-4 py-3">Problem</th>
-                    <th className="px-4 py-3">Lang</th>
-                    <th className="px-4 py-3 text-right">Score</th>
-                    <th className="px-4 py-3 text-right">Status</th>
-                    <th className="px-4 py-3 text-center">Code</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {submissionsLoading ? (
-                    <tr>
-                      <td colSpan={7} className="py-12 text-center text-muted-foreground">
-                        Loading submissions...
-                      </td>
-                    </tr>
-                  ) : submissions.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-12 text-center text-muted-foreground">
-                        No submissions yet.
-                      </td>
-                    </tr>
+            <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
+              <div className="rounded-xl border border-gray-800 bg-gray-900">
+                <div className="border-b border-gray-800 px-4 py-3 font-mono text-xs uppercase tracking-wider text-gray-500">
+                  Teams
+                </div>
+                <div className="max-h-[640px] overflow-auto">
+                  {submissionTeams.length === 0 ? (
+                    <div className="px-4 py-10 text-center text-sm text-gray-500">No teams available.</div>
                   ) : (
-                    submissions.map((submission) => (
-                      <tr
-                        key={submission.id}
-                        className="border-b border-gray-800/50 hover:bg-gray-800/30"
-                      >
-                        <td className="px-4 py-3 font-mono text-xs text-gray-400">
-                          {new Date(submission.submission_timestamp).toLocaleString()}
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="font-medium text-gray-100">
-                            {submission.team.team_name}
-                          </div>
-                          <div className="text-xs text-gray-500">
-                            {submission.team.college_name}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          {submission.coding_problems?.title ?? "Unknown"}
-                        </td>
-                        <td className="px-4 py-3">{submission.programming_language}</td>
-                        <td className="px-4 py-3 text-right font-mono text-green-400">
-                          {submission.score}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono text-sm text-muted-foreground">
-                          {submission.status}
-                        </td>
-                        <td className="px-4 py-3 text-center">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => setSelectedSubmission(submission)}
-                            className="font-mono text-xs"
-                          >
-                            View
-                          </Button>
-                        </td>
-                      </tr>
-                    ))
+                    submissionTeams.map((team) => {
+                      const isSelected = selectedSubmissionTeamId === team.id
+                      return (
+                        <button
+                          key={team.id}
+                          onClick={() => {
+                            setSelectedSubmissionTeamId(team.id)
+                          }}
+                          className={`w-full border-b border-gray-800/60 px-4 py-3 text-left transition-colors ${
+                            isSelected ? "bg-green-500/10" : "hover:bg-gray-800/40"
+                          }`}
+                        >
+                          <div className="font-medium text-gray-100">{team.team_name}</div>
+                          <div className="text-xs text-gray-500">{team.college_name}</div>
+                        </button>
+                      )
+                    })
                   )}
-                </tbody>
-              </table>
-            </div>
+                </div>
+              </div>
 
-            {/* View code modal */}
-            <Dialog
-              open={!!selectedSubmission}
-              onOpenChange={(open) => {
-                if (!open) setSelectedSubmission(null)
-              }}
-            >
-              <DialogContent className="bg-gray-900 border-gray-800 max-w-3xl">
-                <DialogHeader>
-                  <DialogTitle className="text-gray-100">
-                    Submission Code
-                  </DialogTitle>
-                  <DialogDescription className="text-gray-400">
-                    {selectedSubmission?.team.team_name} — {selectedSubmission?.coding_problems?.title}
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="rounded-lg bg-black/30 p-4 text-xs font-mono overflow-auto max-h-[60vh]">
-                  <pre className="whitespace-pre-wrap">{selectedSubmission?.source_code}</pre>
+              <div className="overflow-hidden rounded-xl border border-gray-800 bg-gray-900">
+                <div className="border-b border-gray-800 px-4 py-3 text-sm text-gray-300">
+                  {selectedTeam
+                    ? `${selectedTeam.team_name} — ${selectedTeam.college_name}`
+                    : "Select a team to view submissions"}
                 </div>
-                <div className="mt-4 flex justify-end">
-                  <Button onClick={() => setSelectedSubmission(null)}>
-                    Close
-                  </Button>
-                </div>
-              </DialogContent>
-            </Dialog>
+
+                {submissionsLoading ? (
+                  <div className="py-16 text-center text-muted-foreground">Loading submissions...</div>
+                ) : !selectedSubmissionTeamId ? (
+                  <div className="py-16 text-center text-muted-foreground">Choose a team from the left.</div>
+                ) : submissionsRound === "round1" ? (
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-gray-800 text-left font-mono text-xs uppercase tracking-wider text-gray-500">
+                        <th className="px-4 py-3">Question ID</th>
+                        <th className="px-4 py-3">Selected Option</th>
+                        <th className="px-4 py-3">Is Correct</th>
+                        <th className="px-4 py-3">Timestamp</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {round1Submissions.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="py-12 text-center text-muted-foreground">
+                            No Round 1 submissions for this team.
+                          </td>
+                        </tr>
+                      ) : (
+                        round1Submissions.map((submission) => (
+                          <tr key={submission.id} className="border-b border-gray-800/50 hover:bg-gray-800/30">
+                            <td className="px-4 py-3 font-mono">{submission.question_id}</td>
+                            <td className="px-4 py-3">{submission.selected_option}</td>
+                            <td className="px-4 py-3">
+                              <span className={submission.is_correct ? "text-green-400" : "text-red-400"}>
+                                {submission.is_correct ? "Yes" : "No"}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 text-xs text-gray-400">{formatDateTime(submission.created_at)}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                ) : (
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-gray-800 text-left font-mono text-xs uppercase tracking-wider text-gray-500">
+                        <th className="px-4 py-3">Problem</th>
+                        <th className="px-4 py-3">Language</th>
+                        <th className="px-4 py-3">Passed</th>
+                        <th className="px-4 py-3">Execution</th>
+                        <th className="px-4 py-3">Score</th>
+                        <th className="px-4 py-3">Submission Time</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {round2Submissions.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-12 text-center text-muted-foreground">
+                            No Round 2 submissions for this team.
+                          </td>
+                        </tr>
+                      ) : (
+                        round2Submissions.map((submission) => (
+                          <Fragment key={submission.id}>
+                            <tr
+                              className="cursor-pointer border-b border-gray-800/50 transition-colors hover:bg-gray-800/30"
+                              onClick={() =>
+                                setExpandedRound2SubmissionId((prev) =>
+                                  prev === submission.id ? null : submission.id
+                                )
+                              }
+                            >
+                              <td className="px-4 py-3">
+                                <div className="font-medium text-gray-100">
+                                  {submission.coding_problem?.title ?? "Unknown problem"}
+                                </div>
+                                <div className="text-xs font-mono text-gray-500">
+                                  {submission.problem_id}
+                                </div>
+                              </td>
+                              <td className="px-4 py-3">{submission.programming_language}</td>
+                              <td className="px-4 py-3 font-mono">{submission.test_cases_passed}/{submission.total_test_cases}</td>
+                              <td className="px-4 py-3 font-mono">{formatExecutionTime(submission.execution_time_ms)}</td>
+                              <td className="px-4 py-3 font-mono font-semibold text-green-400">{submission.score}</td>
+                              <td className="px-4 py-3 text-xs text-gray-400">{formatSubmissionTime(submission.submission_timestamp)}</td>
+                            </tr>
+                            {expandedRound2SubmissionId === submission.id && (
+                              <tr className="border-b border-gray-800/50 bg-black/30">
+                                <td colSpan={6} className="px-4 py-3">
+                                  <div className="mb-2 flex items-center justify-between text-xs text-gray-400">
+                                    <span className="font-mono uppercase tracking-wide">Source Code</span>
+                                    <span>{submission.status}</span>
+                                  </div>
+                                  <pre className="max-h-[320px] overflow-auto whitespace-pre rounded border border-gray-800 bg-black/40 p-3 text-xs font-mono text-gray-200">
+                                    {submission.source_code}
+                                  </pre>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -790,7 +892,7 @@ export default function AdminDashboardPage() {
               Send Message
             </h2>
             <p className="mb-6 text-sm text-gray-400">
-              Messages appear as a popup notification on the team's screen. Use 📢 to broadcast to all active teams or message an individual team.
+              Messages appear as a popup notification on the team's screen. This works for both Round 1 and Round 2. Use 📢 to broadcast to all active teams or message an individual team.
             </p>
 
             <form onSubmit={handleSendMessage} className="flex flex-col gap-5">

@@ -21,9 +21,10 @@ export async function GET() {
 
     const { data, error } = await supabase
       .from("coding_problems")
-      .select("id, title, description, difficulty, max_score")
+      .select("id, title, description, difficulty, max_score, created_at")
       .eq("is_published", true)
-      .order("created_at", { ascending: false })
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
 
     if (error) {
       return NextResponse.json(

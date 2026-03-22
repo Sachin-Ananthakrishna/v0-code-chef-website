@@ -2,21 +2,59 @@
 
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
+import { useEffect, useMemo, useState } from "react"
 import { createClient } from "@/lib/supabase/client"
 import { LogOut, Anchor } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
-const navItems = [
-  { href: "/dashboard", label: "Round 1" },
-  { href: "/dashboard/coding", label: "Round 2" },
-  { href: "/dashboard/leaderboard", label: "Leaderboard" },
-  { href: "/dashboard/about", label: "About" },
-]
+type ActiveRound = "round1" | "round2" | "none"
 
 export function Navbar() {
   const pathname = usePathname()
   const router = useRouter()
+  const [activeRound, setActiveRound] = useState<ActiveRound>("none")
+
+  useEffect(() => {
+    let mounted = true
+
+    const loadRoundState = async () => {
+      try {
+        const response = await fetch("/api/competition/state", { cache: "no-store" })
+        if (!response.ok) return
+        const data = await response.json()
+        if (!mounted) return
+        setActiveRound((data.activeRound ?? "none") as ActiveRound)
+      } catch {
+        // Ignore transient failures.
+      }
+    }
+
+    loadRoundState()
+    const interval = setInterval(loadRoundState, 5000)
+    return () => {
+      mounted = false
+      clearInterval(interval)
+    }
+  }, [])
+
+  const navItems = useMemo(() => {
+    if (activeRound === "round2") {
+      return [
+        { href: "/dashboard/coding", label: "Round 2" },
+        { href: "/dashboard/leaderboard", label: "Leaderboard" },
+        { href: "/dashboard/about", label: "About" },
+      ]
+    }
+
+    return [
+      { href: "/dashboard", label: "Round 1" },
+      { href: "/dashboard/leaderboard", label: "Leaderboard" },
+      { href: "/dashboard/about", label: "About" },
+    ]
+  }, [activeRound])
+
+  const homeHref = activeRound === "round2" ? "/dashboard/coding" : "/dashboard"
 
   // Hide navbar on intro and rules pages — they have their own full-screen UI
   if (pathname === "/dashboard/intro" || pathname === "/dashboard/rules") return null
@@ -30,7 +68,7 @@ export function Navbar() {
   return (
     <header className="sticky top-0 z-50 glass-strong">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4">
-        <Link href="/dashboard" className="flex items-center gap-2">
+        <Link href={homeHref} className="flex items-center gap-2">
           <Anchor className="h-6 w-6 text-primary" />
           <span className="text-lg font-bold tracking-tight text-foreground">
             CODE CHEF

@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
   let query = supabase
     .from("coding_submissions")
     .select(
-      `id, team_id, problem_id, programming_language, status, test_cases_passed, total_test_cases, execution_time_ms, memory_used_mb, score, submission_timestamp, source_code, team:teams(id, team_name, college_name), coding_problems(id, title)`
+      `id, team_id, problem_id, programming_language, status, test_cases_passed, total_test_cases, execution_time_ms, memory_used_mb, score, submission_timestamp, source_code, team:teams(id, team_name, college_name), coding_problem:coding_problems!inner(id, title)`
     )
     .order("submission_timestamp", { ascending: false })
 

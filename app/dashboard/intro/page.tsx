@@ -19,6 +19,19 @@ export default function IntroPage() {
           return
         }
 
+        const roundResponse = await fetch("/api/competition/state", { cache: "no-store" })
+        if (roundResponse.ok) {
+          const roundState = await roundResponse.json()
+          if (roundState.activeRound === "round2") {
+            router.replace("/dashboard/coding")
+            return
+          }
+          if (roundState.activeRound === "none") {
+            router.replace("/dashboard/rules")
+            return
+          }
+        }
+
         const video = videoRef.current
         if (!video) return
 

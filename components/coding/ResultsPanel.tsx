@@ -1,6 +1,7 @@
 "use client"
 
 import { AlertCircle, CheckCircle2, XCircle, Clock, BarChart3 } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { getStatusColor, formatExecutionTime, formatMemory } from "@/lib/coding/scoring"
 
 export interface TestResult {
@@ -20,6 +21,11 @@ interface ResultsPanelProps {
   totalExecutionTime?: number
   error?: string
   isLoading?: boolean
+  passedSummary?: string
+  showFinalActions?: boolean
+  onFinalSubmit?: () => Promise<void>
+  onTryAgain?: () => void
+  isFinalSubmitting?: boolean
 }
 
 export function ResultsPanel({
@@ -29,6 +35,11 @@ export function ResultsPanel({
   totalExecutionTime,
   error,
   isLoading,
+  passedSummary,
+  showFinalActions,
+  onFinalSubmit,
+  onTryAgain,
+  isFinalSubmitting,
 }: ResultsPanelProps) {
   if (isLoading) {
     return (
@@ -96,6 +107,10 @@ export function ResultsPanel({
             </div>
           )}
         </div>
+
+        {passedSummary && (
+          <p className="text-sm font-medium text-primary">{passedSummary}</p>
+        )}
       </div>
 
       {/* Error Message */}
@@ -174,6 +189,25 @@ export function ResultsPanel({
           </div>
         ))}
       </div>
+
+      {showFinalActions && (
+        <div className="mt-6 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <Button
+            onClick={onFinalSubmit}
+            disabled={isFinalSubmitting}
+            className="bg-primary text-primary-foreground hover:bg-primary/90"
+          >
+            {isFinalSubmitting ? "Submitting..." : "Submit Final Answer"}
+          </Button>
+          <Button
+            onClick={onTryAgain}
+            variant="outline"
+            disabled={isFinalSubmitting}
+          >
+            Try Again
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

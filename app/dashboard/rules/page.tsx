@@ -2,7 +2,6 @@
 
 import { useEffect, useState, useCallback } from "react"
 import { useRouter } from "next/navigation"
-import { createClient } from "@/lib/supabase/client"
 import { Button } from "@/components/ui/button"
 import {
   Maximize,
@@ -68,19 +67,20 @@ export default function RulesPage() {
   const router = useRouter()
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [fullscreenSupported, setFullscreenSupported] = useState(true)
-  const [competitionStarted, setCompetitionStarted] = useState(false)
+  const [activeRound, setActiveRound] = useState<"round1" | "round2" | "none">("none")
   const [competitionChecked, setCompetitionChecked] = useState(false)
 
-  // Fetch and poll competition state
+  // Fetch and poll round state
   const fetchState = useCallback(async () => {
-    const supabase = createClient()
-    const { data } = await supabase
-      .from("competition_state")
-      .select("is_started")
-      .eq("id", 1)
-      .single()
-    setCompetitionStarted(data?.is_started ?? false)
-    setCompetitionChecked(true)
+    try {
+      const response = await fetch("/api/competition/state", { cache: "no-store" })
+      if (!response.ok) return
+      const data = await response.json()
+      setActiveRound(data.activeRound ?? "none")
+      setCompetitionChecked(true)
+    } catch {
+      // Ignore transient polling failures.
+    }
   }, [])
 
   useEffect(() => {
@@ -105,10 +105,15 @@ export default function RulesPage() {
   }
 
   const handleStart = () => {
+    if (activeRound === "round2") {
+      router.push("/dashboard/coding")
+      return
+    }
+
     router.push("/dashboard")
   }
 
-  const canStart = (isFullscreen || !fullscreenSupported) && competitionStarted
+  const canStart = (isFullscreen || !fullscreenSupported) && activeRound !== "none"
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-8 pb-24">
@@ -159,11 +164,11 @@ export default function RulesPage() {
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-4 py-4">
           {/* Fullscreen status indicator */}
           <div className="flex items-center gap-2 text-sm">
-            {!competitionStarted && competitionChecked ? (
+            {activeRound === "none" && competitionChecked ? (
               <>
                 <Clock className="h-4 w-4 text-orange-400 animate-pulse" />
                 <span className="text-orange-400 font-medium hidden sm:inline">
-                  Waiting for Game Master to start...
+                  Waiting for competition to start...
                 </span>
                 <span className="text-orange-400 font-medium sm:hidden">
                   Waiting...
@@ -213,10 +218,12 @@ export default function RulesPage() {
               )}
               {!competitionChecked
                 ? "Checking..."
-                : !competitionStarted
-                  ? "Waiting for Game Master..."
+                : activeRound === "none"
+                  ? "Waiting for competition..."
                   : canStart
-                    ? "Start Cooking"
+                    ? activeRound === "round2"
+                      ? "Start Round 2"
+                      : "Start Cooking"
                     : "Go Full Screen to Start"}
             </Button>
           </div>

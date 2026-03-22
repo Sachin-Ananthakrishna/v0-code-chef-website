@@ -1,11 +1,11 @@
 import { createClient } from "@/lib/supabase/server"
 import { NextRequest, NextResponse } from "next/server"
-import { executeCodeAgainstTestCases } from "@/lib/judge0"
+import { executeCodeAgainstTestCases } from "@/lib/online-compiler"
 import { isValidLanguage, ProgrammingLanguage } from "@/lib/coding/language-config"
 import { ensureTeamCanAccessRound2 } from "@/lib/coding/round2"
 
 const MAX_CODE_LENGTH = 120_000
-const MAX_TEST_CASES = 20
+const REQUIRED_PUBLIC_TEST_CASES = 3
 const MAX_INPUT_LENGTH = 10_000
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -86,9 +86,9 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    if (sampleTestCases.length > MAX_TEST_CASES) {
+    if (sampleTestCases.length !== REQUIRED_PUBLIC_TEST_CASES) {
       return NextResponse.json(
-        { error: "Too many test cases" },
+        { error: "Each problem must define exactly 3 public test cases." },
         { status: 400 }
       )
     }

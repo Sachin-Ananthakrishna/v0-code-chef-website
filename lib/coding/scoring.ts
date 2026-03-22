@@ -27,6 +27,89 @@ export function calculateScore(
   return Math.max(0, baseScore);
 }
 
+type ProblemDifficulty = "easy" | "medium" | "hard"
+
+interface DifficultyWeights {
+  publicCasePoints: number
+  hiddenCasePoints: number
+  perfectBonus: number
+}
+
+const DIFFICULTY_WEIGHTS: Record<ProblemDifficulty, DifficultyWeights> = {
+  easy: {
+    publicCasePoints: 3,
+    hiddenCasePoints: 4,
+    perfectBonus: 4,
+  },
+  medium: {
+    publicCasePoints: 5,
+    hiddenCasePoints: 10,
+    perfectBonus: 5,
+  },
+  hard: {
+    publicCasePoints: 10,
+    hiddenCasePoints: 20,
+    perfectBonus: 10,
+  },
+}
+
+export interface Round2ScoreBreakdown {
+  publicPassed: number
+  publicTotal: number
+  hiddenPassed: number
+  hiddenTotal: number
+  totalPassed: number
+  totalTests: number
+  publicScore: number
+  hiddenScore: number
+  bonus: number
+  totalScore: number
+}
+
+function normalizeDifficulty(difficulty: string): ProblemDifficulty {
+  const lowered = difficulty.toLowerCase()
+  if (lowered === "easy" || lowered === "medium" || lowered === "hard") {
+    return lowered
+  }
+
+  return "easy"
+}
+
+export function calculateRound2DifficultyScore(
+  difficulty: string,
+  publicPassed: number,
+  publicTotal: number,
+  hiddenPassed: number,
+  hiddenTotal: number
+): Round2ScoreBreakdown {
+  const normalizedDifficulty = normalizeDifficulty(difficulty)
+  const weights = DIFFICULTY_WEIGHTS[normalizedDifficulty]
+
+  const safePublicPassed = Math.max(0, Math.min(publicPassed, publicTotal))
+  const safeHiddenPassed = Math.max(0, Math.min(hiddenPassed, hiddenTotal))
+  const safePublicTotal = Math.max(0, publicTotal)
+  const safeHiddenTotal = Math.max(0, hiddenTotal)
+
+  const publicScore = safePublicPassed * weights.publicCasePoints
+  const hiddenScore = safeHiddenPassed * weights.hiddenCasePoints
+  const totalPassed = safePublicPassed + safeHiddenPassed
+  const totalTests = safePublicTotal + safeHiddenTotal
+  const bonus = totalTests > 0 && totalPassed === totalTests ? weights.perfectBonus : 0
+
+  return {
+    publicPassed: safePublicPassed,
+    publicTotal: safePublicTotal,
+    hiddenPassed: safeHiddenPassed,
+    hiddenTotal: safeHiddenTotal,
+    totalPassed,
+    totalTests,
+    publicScore,
+    hiddenScore,
+    bonus,
+    totalScore: publicScore + hiddenScore + bonus,
+  }
+}
+
 /**
  * Get score percentage
  */
